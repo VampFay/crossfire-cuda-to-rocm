@@ -10,12 +10,10 @@ This dual approach gives us:
 from __future__ import annotations
 
 import re
-from typing import List, Set
 
 from loguru import logger
 
 from app.schemas import AnalysisResult, TranslationPattern
-
 
 # ============================================================
 # Tree-sitter setup (lazy — only loads if available)
@@ -41,7 +39,7 @@ def _init_tree_sitter():
     except ImportError:
         logger.debug("tree-sitter not available, using regex-only analysis")
         _ts_available = False
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError) as e:
         logger.warning(f"Tree-sitter init failed: {e}, using regex-only")
         _ts_available = False
 
@@ -149,7 +147,7 @@ def _analyze_with_tree_sitter(source: str) -> dict:
 
         visit(root)
 
-    except Exception as e:
+    except (UnicodeDecodeError, RuntimeError, TypeError, ValueError) as e:
         logger.warning(f"Tree-sitter parse failed: {e}, falling back to regex")
         return {}
 
@@ -160,14 +158,14 @@ def _analyze_with_tree_sitter(source: str) -> dict:
 # Library call detector
 # ============================================================
 
-def _detect_library_calls(source: str, ts_calls: list[str] = None) -> List[str]:
+def _detect_library_calls(source: str, ts_calls: list[str] | None = None) -> list[str]:
     """Detect all CUDA library calls in the source."""
-    calls: Set[str] = set()
+    calls: set[str] = set()
 
     # From tree-sitter (more accurate)
     if ts_calls:
         for call in ts_calls:
-            if call.startswith("cublas") or call.startswith("cudnn") or call.startswith("thrust"):
+            if call.startswith(("cublas", "cudnn", "thrust")):
                 calls.add(call)
 
     # From regex (catches what tree-sitter might miss)
@@ -186,11 +184,11 @@ def _detect_library_calls(source: str, ts_calls: list[str] = None) -> List[str]:
 # ============================================================
 
 def _compute_difficulty(
-    patterns: List[TranslationPattern],
+    patterns: list[TranslationPattern],
     kernel_count: int,
     has_shared_memory: bool,
     has_warp_primitives: bool,
-    library_calls: List[str],
+    library_calls: list[str],
 ) -> float:
     """Compute a difficulty score in [0, 1]."""
     score = 0.1
@@ -225,13 +223,13 @@ def _compute_difficulty(
 # Include extraction
 # ============================================================
 
-def _extract_includes(source: str) -> List[str]:
+def _extract_includes(source: str) -> list[str]:
     """Extract local #include dependencies (not system headers)."""
-    deps: List[str] = []
+    deps: list[str] = []
     for m in INCLUDE_PATTERN.finditer(source):
         header = m.group(1)
         # Only include local headers (in quotes) or .cuh/.h files
-        if header.endswith(".cuh") or header.endswith(".h") or header.endswith(".hpp"):
+        if header.endswith((".cuh", ".h", ".hpp")):
             # Exclude system/library headers
             system_prefixes = ("cuda", "cublas", "cudnn", "thrust", "stdio", "stdlib",
                              "math", "string", "vector", "algorithm", "iostream",
@@ -271,7 +269,7 @@ class CudaAnalyzer:
         ts_calls = ts_result.get("call_expressions", [])
 
         # Detect patterns (use tree-sitter data where available, regex as backup)
-        patterns: List[TranslationPattern] = []
+        patterns: list[TranslationPattern] = []
 
         kernel_count = ts_result.get("kernel_count") if ts_result else 0
         if kernel_count == 0:

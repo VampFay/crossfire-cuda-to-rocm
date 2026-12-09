@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass
-from typing import Optional
+from datetime import UTC, datetime
 
 from loguru import logger
 
@@ -43,7 +43,7 @@ class GPUMetrics:
         }
 
 
-async def collect_gpu_metrics(container: str = "crossfire-sandbox") -> Optional[GPUMetrics]:
+async def collect_gpu_metrics(container: str = "crossfire-sandbox") -> GPUMetrics | None:
     """Collect GPU metrics — tries direct rocm-smi first, falls back to Docker.
 
     Returns None if neither is available.
@@ -58,7 +58,7 @@ async def collect_gpu_metrics(container: str = "crossfire-sandbox") -> Optional[
     return metrics
 
 
-async def _collect_direct() -> Optional[GPUMetrics]:
+async def _collect_direct() -> GPUMetrics | None:
     """Collect GPU metrics by calling rocm-smi directly (inside ROCm container)."""
     metrics = GPUMetrics()
     try:
@@ -68,7 +68,7 @@ async def _collect_direct() -> Optional[GPUMetrics]:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
+        stdout, _stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
         output = stdout.decode(errors="replace")
         metrics.raw_output = output[:2000]
 
@@ -76,8 +76,7 @@ async def _collect_direct() -> Optional[GPUMetrics]:
             return None
 
         _parse_rocm_smi(output, metrics)
-        from datetime import datetime
-        metrics.captured_at = datetime.utcnow().isoformat()
+        metrics.captured_at = datetime.now(UTC).isoformat()
 
         logger.info(
             f"GPU metrics (direct): {metrics.gpu_name} ({metrics.gpu_arch}), "
@@ -88,12 +87,12 @@ async def _collect_direct() -> Optional[GPUMetrics]:
 
     except FileNotFoundError:
         return None
-    except Exception as e:
+    except (OSError, TimeoutError, ValueError) as e:
         logger.debug(f"Direct GPU metrics failed: {e}")
         return None
 
 
-async def _collect_docker(container: str) -> Optional[GPUMetrics]:
+async def _collect_docker(container: str) -> GPUMetrics | None:
     """Collect GPU metrics from the ROCm sandbox container via docker exec."""
     metrics = GPUMetrics()
 
@@ -119,8 +118,7 @@ async def _collect_docker(container: str) -> Optional[GPUMetrics]:
             return None
 
         _parse_rocm_smi(output, metrics)
-        from datetime import datetime
-        metrics.captured_at = datetime.utcnow().isoformat()
+        metrics.captured_at = datetime.now(UTC).isoformat()
 
         logger.info(
             f"GPU metrics (docker): {metrics.gpu_name} ({metrics.gpu_arch}), "
@@ -129,13 +127,13 @@ async def _collect_docker(container: str) -> Optional[GPUMetrics]:
         )
         return metrics
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning("rocm-smi timed out")
         return None
     except FileNotFoundError:
         logger.debug("Docker not available for GPU metrics")
         return None
-    except Exception as e:
+    except (OSError, ValueError) as e:
         logger.warning(f"GPU metrics collection failed: {e}")
         return None
 
@@ -197,8 +195,8 @@ def is_amd_gpu_available(container: str = "crossfire-sandbox") -> bool:
     try:
         result = subprocess.run(
             ["docker", "exec", container, "rocm-smi", "--showproductname"],
-            capture_output=True, text=True, timeout=3,
+            check=False, capture_output=True, text=True, timeout=3,
         )
         return result.returncode == 0 and ("MI300" in result.stdout or "MI250" in result.stdout)
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return False

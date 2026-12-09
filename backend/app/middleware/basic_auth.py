@@ -65,7 +65,7 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
                 logger.warning(f"Auth failed for username: {username}")
                 return self._unauthorized_response()
 
-        except Exception as e:
+        except (ValueError, UnicodeDecodeError) as e:
             logger.warning(f"Auth header parse error: {e}")
             return self._unauthorized_response()
 

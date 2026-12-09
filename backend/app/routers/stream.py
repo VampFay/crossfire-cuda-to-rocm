@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import urllib.parse
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
@@ -75,7 +75,7 @@ async def stream_translate(
             try:
                 chunks = retriever.retrieve(cuda_source)
                 rag_context = "\n\n---\n\n".join(chunks)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 rag_context = ""
 
             # Stream tokens
@@ -111,7 +111,7 @@ async def stream_translate(
                 "stub_mode": getattr(model, "used_stub", False),
             })
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.exception(f"Streaming translation failed: {e}")
             yield _format_sse("error", {"message": str(e)})
 

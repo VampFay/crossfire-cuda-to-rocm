@@ -18,12 +18,11 @@ import shutil
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Optional
 
 from loguru import logger
 
 
-def _find_hipify() -> Optional[str]:
+def _find_hipify() -> str | None:
     """Find hipify-clang or hipify-perl on PATH."""
     for tool in ["hipify-clang", "hipify-perl"]:
         path = shutil.which(tool)
@@ -35,7 +34,7 @@ def _find_hipify() -> Optional[str]:
     return None
 
 
-async def hipify_file(cuda_source: str, filename: str = "input.cu") -> Optional[str]:
+async def hipify_file(cuda_source: str, filename: str = "input.cu") -> str | None:
     """
     Translate CUDA to HIP deterministically.
 
@@ -65,7 +64,7 @@ async def hipify_file(cuda_source: str, filename: str = "input.cu") -> Optional[
                 f"HIPIFY: regex_hipify succeeded ({len(cuda_source)} → {len(result)} chars)"
             )
             return result
-    except Exception as e:
+    except (ValueError, RuntimeError) as e:
         logger.warning(f"HIPIFY: regex_hipify failed: {e}")
 
     return None
@@ -73,7 +72,7 @@ async def hipify_file(cuda_source: str, filename: str = "input.cu") -> Optional[
 
 async def _try_hipify_clang(
     hipify_bin: str, cuda_source: str, filename: str
-) -> Optional[str]:
+) -> str | None:
     """Try hipify-clang. Returns HIP source or None on failure."""
     tmp_dir = Path(tempfile.gettempdir())
     job_id = uuid.uuid4().hex[:8]
@@ -143,10 +142,10 @@ async def _try_hipify_clang(
         )
         return hip_source
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning("HIPIFY: hipify-clang timed out (30s)")
         return None
-    except Exception as e:
+    except OSError as e:
         logger.warning(f"HIPIFY: hipify-clang exception: {e}")
         return None
     finally:

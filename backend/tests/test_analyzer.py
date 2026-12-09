@@ -2,9 +2,7 @@
 Tests for the CUDA static analyzer.
 """
 import pytest
-
-from app.analyzers.cuda_analyzer import CudaAnalyzer, analyze_cuda
-
+from app.analyzers.cuda_analyzer import analyze_cuda
 
 # ============================================================
 # Fixtures

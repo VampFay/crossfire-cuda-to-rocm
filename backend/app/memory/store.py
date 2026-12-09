@@ -18,12 +18,10 @@ import json
 import re
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 from loguru import logger
-
 
 # ============================================================
 # Schema
@@ -95,7 +93,7 @@ def _hash_source(source: str) -> str:
 class TranslationMemory:
     """SQLite-backed translation memory."""
 
-    def __init__(self, db_path: Optional[str] = None):
+    def __init__(self, db_path: str | None = None):
         if db_path is None:
             db_path = str(Path(__file__).parent.parent.parent / "data" / "translation_memory.db")
         self.db_path = db_path
@@ -117,7 +115,7 @@ class TranslationMemory:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
 
-    def lookup(self, cuda_source: str) -> Optional[dict]:
+    def lookup(self, cuda_source: str) -> dict | None:
         """Look up a cached translation.
 
         Returns dict with cached translation info, or None if not found.
@@ -137,7 +135,7 @@ class TranslationMemory:
         # Update hit count
         conn.execute(
             "UPDATE translation_memory SET hit_count = hit_count + 1, last_accessed = ? WHERE cache_key = ?",
-            (datetime.utcnow().isoformat(), cache_key),
+            (datetime.now(UTC).isoformat(), cache_key),
         )
         conn.commit()
 
@@ -164,21 +162,21 @@ class TranslationMemory:
         cuda_source: str,
         rocm_source: str,
         filename: str = "",
-        patterns: list[str] = None,
+        patterns: list[str] | None = None,
         difficulty_score: float = 0.0,
         iterations: int = 0,
         tokens_used: int = 0,
         cost_usd: float = 0.0,
         latency_ms: int = 0,
         model_used: str = "local",
-        max_abs_error: Optional[float] = None,
+        max_abs_error: float | None = None,
     ) -> str:
         """Store a successful translation in memory.
 
         Returns the cache_key.
         """
         cache_key = _hash_source(cuda_source)
-        now = datetime.utcnow().isoformat()
+        now = datetime.now(UTC).isoformat()
 
         conn = self._get_conn()
         conn.execute(
@@ -282,7 +280,7 @@ class TranslationMemory:
 # Singleton
 # ============================================================
 
-_memory: Optional[TranslationMemory] = None
+_memory: TranslationMemory | None = None
 
 
 def get_memory() -> TranslationMemory:

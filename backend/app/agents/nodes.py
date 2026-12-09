@@ -14,25 +14,24 @@ state update. The graph in graph.py wires these together.
 from __future__ import annotations
 
 import time
-from typing import Any, Dict
+from typing import Any
 
 from loguru import logger
 
+from app.agents.routing import ModelRouter
 from app.agents.state import AgentState
 from app.analyzers.cuda_analyzer import CudaAnalyzer
 from app.config import settings
-from app.agents.routing import ModelRouter
 from app.rag.retriever import RAGRetriever
 from app.sandbox.compiler import SandboxClient
 from app.schemas import MigrationStrategy, ModelChoice
 from app.ws.handler import broadcast
 
-
 # ============================================================
 # Node 1: ANALYZE
 # ============================================================
 
-async def analyze_node(state: AgentState) -> Dict[str, Any]:
+async def analyze_node(state: AgentState) -> dict[str, Any]:
     """Analyze the CUDA source code statically."""
     job_id = state["job_id"]
     logger.info(f"[{job_id}] ANALYZE: {state['filename']}")
@@ -55,7 +54,7 @@ async def analyze_node(state: AgentState) -> Dict[str, Any]:
 # Node 2: TRANSLATE
 # ============================================================
 
-async def translate_node(state: AgentState) -> Dict[str, Any]:
+async def translate_node(state: AgentState) -> dict[str, Any]:
     """Translate CUDA to ROCm using hybrid routing.
 
     If hipify-clang is available and the previous iteration didn't fail,
@@ -85,7 +84,7 @@ async def translate_node(state: AgentState) -> Dict[str, Any]:
                 logger.info(f"[{job_id}] HIPIFY returned None — using LLM")
         except ImportError:
             logger.debug(f"[{job_id}] HIPIFY adapter not available — using LLM only")
-        except Exception as e:
+        except (OSError, RuntimeError, ValueError) as e:
             logger.warning(f"[{job_id}] HIPIFY failed: {e} — falling back to LLM")
 
     # If hipify succeeded and we have no prior error feedback, skip the LLM
@@ -114,7 +113,7 @@ async def translate_node(state: AgentState) -> Dict[str, Any]:
         try:
             chunks = retriever.retrieve(state["cuda_source"], top_k=settings.rag_top_k)
             rag_context = "\n\n---\n\n".join(chunks)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"[{job_id}] RAG retrieval failed: {e}")
             rag_context = ""
 
@@ -180,7 +179,7 @@ async def translate_node(state: AgentState) -> Dict[str, Any]:
 # Node 3: COMPILE
 # ============================================================
 
-async def compile_node(state: AgentState) -> Dict[str, Any]:
+async def compile_node(state: AgentState) -> dict[str, Any]:
     """Compile the translated code with hipcc."""
     job_id = state["job_id"]
     logger.info(f"[{job_id}] COMPILE")
@@ -203,7 +202,7 @@ async def compile_node(state: AgentState) -> Dict[str, Any]:
     try:
         attestation = sandbox.collect_attestation()
         gpu_attestation = attestation
-    except Exception as e:
+    except (OSError, RuntimeError) as e:
         logger.warning(f"[{job_id}] GPU attestation collection failed: {e}")
 
     return {
@@ -216,7 +215,7 @@ async def compile_node(state: AgentState) -> Dict[str, Any]:
 # Node 4: RUN
 # ============================================================
 
-async def run_node(state: AgentState) -> Dict[str, Any]:
+async def run_node(state: AgentState) -> dict[str, Any]:
     """Run the compiled binary on AMD GPU with sample inputs."""
     job_id = state["job_id"]
     logger.info(f"[{job_id}] RUN")
@@ -263,7 +262,7 @@ async def run_node(state: AgentState) -> Dict[str, Any]:
                 "captured_at": "",
                 "stub_mode": True,
             }
-    except Exception as e:
+    except (OSError, RuntimeError, ValueError) as e:
         logger.warning(f"[{job_id}] GPU metrics collection failed: {e}")
         gpu_metrics_dict = {
             "gpu_name": "Demo Mode",
@@ -291,7 +290,7 @@ async def run_node(state: AgentState) -> Dict[str, Any]:
 # Node 5: DIFF
 # ============================================================
 
-async def diff_node(state: AgentState) -> Dict[str, Any]:
+async def diff_node(state: AgentState) -> dict[str, Any]:
     """Numerically diff run outputs against CUDA baseline."""
     job_id = state["job_id"]
     logger.info(f"[{job_id}] DIFF")
@@ -348,7 +347,7 @@ async def diff_node(state: AgentState) -> Dict[str, Any]:
 # Node 6: DEBUG (formats error feedback)
 # ============================================================
 
-async def debug_node(state: AgentState) -> Dict[str, Any]:
+async def debug_node(state: AgentState) -> dict[str, Any]:
     """Format compile/run/diff errors as feedback for the next iteration."""
     job_id = state["job_id"]
     logger.info(f"[{job_id}] DEBUG")
@@ -390,7 +389,7 @@ async def debug_node(state: AgentState) -> Dict[str, Any]:
 # Helper functions (async — no event-loop blocking)
 # ============================================================
 
-async def _load_baseline_inputs(filename: str) -> Dict[str, Any]:
+async def _load_baseline_inputs(filename: str) -> dict[str, Any]:
     """Load cached sample inputs for a CUDA filename (async, non-blocking)."""
     import json
     from pathlib import Path
@@ -407,7 +406,7 @@ async def _load_baseline_inputs(filename: str) -> Dict[str, Any]:
     return await asyncio.to_thread(_read)
 
 
-async def _load_baseline_outputs(filename: str) -> Dict[str, Any]:
+async def _load_baseline_outputs(filename: str) -> dict[str, Any]:
     """Load cached CUDA baseline outputs for diffing (async, non-blocking)."""
     import json
     from pathlib import Path

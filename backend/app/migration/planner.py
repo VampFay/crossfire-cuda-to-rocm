@@ -9,12 +9,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Set
 
-from loguru import logger
-
-from app.schemas import MigrationPlan, MigrationStrategy
-
+from app.schemas import MigrationPlan
 
 # ============================================================
 # Capability matrix — which CUDA features CROSSFIRE supports
@@ -60,12 +56,12 @@ class FileInventory:
     path: Path
     language: str  # "cuda", "cpp", "header", "cmake", "make", "python"
     lines: int = 0
-    cuda_libraries: Set[str] = field(default_factory=set)
-    cuda_patterns: Set[str] = field(default_factory=set)
-    includes: List[str] = field(default_factory=list)
-    risk_items: List[Dict] = field(default_factory=list)
+    cuda_libraries: set[str] = field(default_factory=set)
+    cuda_patterns: set[str] = field(default_factory=set)
+    includes: list[str] = field(default_factory=list)
+    risk_items: list[dict] = field(default_factory=list)
     supported: bool = True
-    block_reason: Optional[str] = None
+    block_reason: str | None = None
 
 
 def detect_language(path: Path) -> str:
@@ -177,9 +173,9 @@ def _find_line_number(content: str, pattern: str) -> int:
 # Repository inventory
 # ============================================================
 
-def inventory_repository(repo_path: Path) -> List[FileInventory]:
+def inventory_repository(repo_path: Path) -> list[FileInventory]:
     """Walk a repository and produce a FileInventory for each relevant file."""
-    inventory: List[FileInventory] = []
+    inventory: list[FileInventory] = []
 
     relevant_exts = {".cu", ".cuh", ".cpp", ".cc", ".cxx", ".c",
                      ".hpp", ".hh", ".hxx", ".h", ".py"}
@@ -198,7 +194,7 @@ def inventory_repository(repo_path: Path) -> List[FileInventory]:
             language = detect_language(path)
             try:
                 content = path.read_text(errors="replace")
-            except Exception:
+            except OSError:
                 continue
 
             if language == "cuda":
@@ -227,11 +223,11 @@ def plan_migration(repo_path: Path) -> MigrationPlan:
     inventory = inventory_repository(repo_path)
 
     cuda_files = [f for f in inventory if f.language == "cuda"]
-    libraries: Set[str] = set()
+    libraries: set[str] = set()
     for f in cuda_files:
         libraries.update(f.cuda_libraries)
 
-    risk_items: List[Dict] = []
+    risk_items: list[dict] = []
     blocked_count = 0
     mechanical_count = 0
     semantic_repair_count = 0
@@ -284,7 +280,7 @@ def generate_unified_diff(original: str, modified: str, filename: str = "file") 
     return "".join(diff)
 
 
-def generate_patch_bundle(changes: List[Dict[str, str]]) -> str:
+def generate_patch_bundle(changes: list[dict[str, str]]) -> str:
     """
     Generate a git-style patch bundle from a list of changes.
 

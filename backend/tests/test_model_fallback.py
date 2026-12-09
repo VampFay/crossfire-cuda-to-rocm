@@ -2,9 +2,7 @@
 Tests for the vLLM stub translator (used when vLLM is not running).
 """
 import pytest
-
 from app.models.vllm_client import VLLMClient
-
 
 SIMPLE_CUDA = """
 #include <cuda_runtime.h>

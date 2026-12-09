@@ -7,13 +7,12 @@ No stub or cached result can masquerade as a GPU-validated result.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
-
 
 # ============================================================
 # Enums
@@ -90,7 +89,7 @@ class TranslateRequest(BaseModel):
     cuda_source: str = Field(..., description="CUDA source code", min_length=1)
     filename: str = Field(default="input.cu", description="Original filename")
     force_remote: bool = Field(default=False, description="Force remote model usage")
-    max_iterations: Optional[int] = Field(default=None, ge=1, le=10)
+    max_iterations: int | None = Field(default=None, ge=1, le=10)
 
     @field_validator("filename")
     @classmethod
@@ -113,7 +112,7 @@ class TranslateRepoRequest(BaseModel):
 
 
 # ============================================================
-# Job Budget 
+# Job Budget
 # ============================================================
 
 class JobBudget(BaseModel):
@@ -135,10 +134,10 @@ class JobBudget(BaseModel):
                                      description="Max single compile timeout")
     max_run_seconds: int = Field(default=120, ge=5, le=600,
                                  description="Max single binary execution timeout")
-    max_cost_usd: Decimal = Field(default=Decimal("5.00"), ge=Decimal("0"),
+    max_cost_usd: Decimal = Field(default=Decimal("5.00"), ge=Decimal(0),
                                   description="Max USD spend on remote model calls")
 
-    def assert_available(self, action: str, usage: Dict[str, Any] | None = None) -> None:
+    def assert_available(self, action: str, usage: dict[str, Any] | None = None) -> None:
         """
         Raise BudgetExceeded if the requested action would exceed limits.
         Call BEFORE every node.
@@ -164,41 +163,41 @@ class JobBudget(BaseModel):
 
 class AnalysisResult(BaseModel):
     """Output of the static analyzer."""
-    patterns: List[TranslationPattern] = Field(default_factory=list)
+    patterns: list[TranslationPattern] = Field(default_factory=list)
     difficulty_score: float = Field(..., ge=0.0, le=1.0)
     kernel_count: int = 0
     has_shared_memory: bool = False
     has_warp_primitives: bool = False
-    library_calls: List[str] = Field(default_factory=list)
-    file_dependencies: List[str] = Field(default_factory=list)
+    library_calls: list[str] = Field(default_factory=list)
+    file_dependencies: list[str] = Field(default_factory=list)
     notes: str = ""
 
 
 class CompileResult(BaseModel):
     success: bool
-    errors: Optional[str] = None
-    warnings: Optional[str] = None
-    binary_path: Optional[str] = None
-    compile_time_ms: Optional[int] = None
-    compiler_version: Optional[str] = None  # hipcc version string
-    compiler_flags: List[str] = Field(default_factory=list)
+    errors: str | None = None
+    warnings: str | None = None
+    binary_path: str | None = None
+    compile_time_ms: int | None = None
+    compiler_version: str | None = None  # hipcc version string
+    compiler_flags: list[str] = Field(default_factory=list)
 
 
 class RunResult(BaseModel):
     success: bool
-    outputs: Optional[Dict[str, Any]] = None
-    stderr: Optional[str] = None
-    runtime_ms: Optional[int] = None
-    gpu_memory_used_mb: Optional[int] = None
-    exit_code: Optional[int] = None
+    outputs: dict[str, Any] | None = None
+    stderr: str | None = None
+    runtime_ms: int | None = None
+    gpu_memory_used_mb: int | None = None
+    exit_code: int | None = None
 
 
 class DiffResult(BaseModel):
     success: bool
-    max_abs_error: Optional[float] = None
-    mse: Optional[float] = None
+    max_abs_error: float | None = None
+    mse: float | None = None
     threshold: float = 1e-5
-    mismatched_keys: List[str] = Field(default_factory=list)
+    mismatched_keys: list[str] = Field(default_factory=list)
     baseline_source: str = "analytical"  # "analytical" | "cuda_live" | "signed_artifact"
 
 
@@ -212,7 +211,7 @@ class IterationRecord(BaseModel):
     tokens_used: int
     cost_usd: float
     latency_ms: int
-    error_feedback: Optional[str] = None
+    error_feedback: str | None = None
     strategy: MigrationStrategy = MigrationStrategy.LLM_ONLY
 
 
@@ -226,8 +225,8 @@ class GPUAttestation(BaseModel):
     rocm_version: str = ""
     hipcc_version: str = ""
     driver_version: str = ""
-    compiler_flags: List[str] = Field(default_factory=list)
-    captured_at: datetime = Field(default_factory=datetime.utcnow)
+    compiler_flags: list[str] = Field(default_factory=list)
+    captured_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     stub_mode: bool = False  # True = no real GPU, demo mode only
 
 
@@ -247,13 +246,13 @@ class GPUMetrics(BaseModel):
 
 class BenchmarkResult(BaseModel):
     """Benchmark results from repeated runs."""
-    cuda_median_ms: Optional[float] = None
-    cuda_p90_ms: Optional[float] = None
-    cuda_p95_ms: Optional[float] = None
-    rocm_median_ms: Optional[float] = None
-    rocm_p90_ms: Optional[float] = None
-    rocm_p95_ms: Optional[float] = None
-    relative_performance: Optional[float] = None  # cuda_median / rocm_median
+    cuda_median_ms: float | None = None
+    cuda_p90_ms: float | None = None
+    cuda_p95_ms: float | None = None
+    rocm_median_ms: float | None = None
+    rocm_p90_ms: float | None = None
+    rocm_p95_ms: float | None = None
+    relative_performance: float | None = None  # cuda_median / rocm_median
     repetitions: int = 0
     warmup_runs: int = 0
     notes: str = ""
@@ -263,11 +262,11 @@ class MigrationPlan(BaseModel):
     """Plan returned before any code is modified."""
     total_files: int = 0
     cuda_translation_units: int = 0
-    libraries: List[str] = Field(default_factory=list)
-    risk_items: List[Dict[str, Any]] = Field(default_factory=list)
-    strategy_counts: Dict[str, int] = Field(default_factory=dict)
+    libraries: list[str] = Field(default_factory=list)
+    risk_items: list[dict[str, Any]] = Field(default_factory=list)
+    strategy_counts: dict[str, int] = Field(default_factory=dict)
     supported: bool = True
-    block_reason: Optional[str] = None
+    block_reason: str | None = None
 
 
 class TranslationResult(BaseModel):
@@ -276,24 +275,24 @@ class TranslationResult(BaseModel):
     status: JobStatus
     verification_level: VerificationLevel = VerificationLevel.ANALYZED
     cuda_source: str
-    translated_code: Optional[str] = None
-    iterations: List[IterationRecord] = Field(default_factory=list)
+    translated_code: str | None = None
+    iterations: list[IterationRecord] = Field(default_factory=list)
     total_tokens: int = 0
     total_cost_usd: float = 0.0
     total_latency_ms: int = 0
-    analysis: Optional[AnalysisResult] = None
-    diff: Optional[DiffResult] = None
-    gpu_metrics: Optional[GPUMetrics] = None
-    gpu_attestation: Optional[GPUAttestation] = None
-    benchmark: Optional[BenchmarkResult] = None
-    migration_plan: Optional[MigrationPlan] = None
+    analysis: AnalysisResult | None = None
+    diff: DiffResult | None = None
+    gpu_metrics: GPUMetrics | None = None
+    gpu_attestation: GPUAttestation | None = None
+    benchmark: BenchmarkResult | None = None
+    migration_plan: MigrationPlan | None = None
     migration_strategy: MigrationStrategy = MigrationStrategy.LLM_ONLY
     cache_hit: bool = False
     stub_mode: bool = False  # True if any part used stub fallback
-    budget: Optional[JobBudget] = None
-    error: Optional[str] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    completed_at: Optional[datetime] = None
+    budget: JobBudget | None = None
+    error: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    completed_at: datetime | None = None
 
 
 class JobStatusResponse(BaseModel):
@@ -304,7 +303,7 @@ class JobStatusResponse(BaseModel):
     progress: float = Field(..., ge=0.0, le=1.0, description="0-1 progress indicator")
     current_state: str
     iteration: int = 0
-    message: Optional[str] = None
+    message: str | None = None
     stub_mode: bool = False
 
 
@@ -329,5 +328,5 @@ class WSMessage(BaseModel):
     """WebSocket message envelope."""
     type: str  # "status", "log", "result", "error"
     job_id: str
-    data: Dict[str, Any]
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    data: dict[str, Any]
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))

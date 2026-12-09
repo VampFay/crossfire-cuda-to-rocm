@@ -2,7 +2,6 @@
 Tests for the sandbox diff function.
 """
 import pytest
-
 from app.sandbox.compiler import SandboxClient
 
 

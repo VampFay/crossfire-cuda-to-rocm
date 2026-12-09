@@ -1,21 +1,27 @@
 # Crossfire
 
+[![CI](https://github.com/VampFay/crossfire-cuda-to-rocm/actions/workflows/ci.yml/badge.svg)](https://github.com/VampFay/crossfire-cuda-to-rocm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![ROCm 7.2.3](https://img.shields.io/badge/ROCm-7.2.3-red.svg)](https://rocm.docs.amd.com/)
 [![AMD MI300X](https://img.shields.io/badge/Built%20on-AMD%20MI300X-red.svg)](https://www.amd.com/en/products/accelerators/instinct/mi300/mi300x.html)
 
+![Crossfire](assets/cover_image.png)
+
 Crossfire translates CUDA source files to AMD ROCm and validates the result by compiling and running them on MI300X. It uses AMD's `hipify-clang` for the initial syntax conversion, then uses a Gemma 4 12B model to fix anything hipify can't handle. Each translation is compiled with `hipcc`, run with sample inputs, and checked against expected outputs.
 
-Built for the AMD Developer Hackathon: ACT II. Live demo: http://129.212.185.42:8000/ui/
+Built for the AMD Developer Hackathon: ACT II.
+
+- [Demo Video](demo/crossfire_demo.mp4)
+- [Pitch Deck](docs/pitch_deck.pdf)
 
 ---
 
 ## Quick Start
 
 ```bash
-git clone https://github.com/VampFay/CROSSFIRE_AMD-DEV-HACKATHON-ACT_2.git
-cd CROSSFIRE_AMD-DEV-HACKATHON-ACT_2
+git clone https://github.com/VampFay/crossfire-cuda-to-rocm.git
+cd crossfire-cuda-to-rocm
 cp .env.example .env
 docker compose up -d
 ```
@@ -35,16 +41,17 @@ cd backend && uvicorn app.main:app --reload --port 8000
 
 ## How It Works
 
-```
-CUDA code
-    │
-    ▼
-Analyze ──▶ Translate ──▶ Compile ──▶ Run ──▶ Diff ──▶ Done
-               │                                    │
-               │  1. hipify-clang (syntax)          │
-               │  2. Gemma 4 12B (semantic repair)  │
-               │                                    │
-               └──── Debug ◀──── retry on fail ─────┘
+```mermaid
+flowchart LR
+    A[CUDA Source] --> B[Analyze]
+    B --> C["Translate (hipify-clang + Gemma 4 12B)"]
+    C --> D["Compile (hipcc)"]
+    D -->|pass| E[Run]
+    D -->|fail| G[Debug Loop]
+    E --> F[Numerical Diff]
+    F -->|pass| H[Verified]
+    F -->|fail| G
+    G --> C
 ```
 
 1. **Analyze** — Static analysis detects CUDA patterns (kernels, cuBLAS, shared memory, etc.)
@@ -52,7 +59,7 @@ Analyze ──▶ Translate ──▶ Compile ──▶ Run ──▶ Diff ─�
 3. **Compile** — `hipcc` compiles the translated HIP code on MI300X.
 4. **Run** — The compiled binary runs with sample inputs on the GPU.
 5. **Diff** — Output is compared against expected values. If the error is too high, it loops back to debug.
-6. **Done** — Result includes a verification badge and GPU attestation.
+6. **Verified** — Result includes a verification badge and GPU attestation.
 
 ---
 
@@ -87,7 +94,7 @@ backend/app/
 samples/cuda/     # 20 CUDA test programs
 samples/baselines/ # Expected outputs for validation
 demo/             # Demo video
-docs/             # Pitch deck + submission docs
+docs/             # Pitch deck
 ```
 
 ---
@@ -124,6 +131,12 @@ cd backend && python -m pytest tests/ -v
 
 ---
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting and sandboxed GPU compilation boundaries.
+
+---
+
 ## License
 
-MIT
+[MIT](LICENSE)

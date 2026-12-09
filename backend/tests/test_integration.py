@@ -6,19 +6,19 @@ so they run without real vLLM, Fireworks API, or Docker sandbox.
 """
 import asyncio
 import os
-import pytest
 from pathlib import Path
+
+import pytest
 
 # Set stub mode for all integration tests
 os.environ.setdefault("ALLOW_STUB_FALLBACK", "true")
 os.environ.setdefault("ALLOW_STUB_SANDBOX", "true")
 os.environ.setdefault("FIREWORKS_API_KEY", "test_key")
 
-from fastapi.testclient import TestClient
-from app.main import app
 from app.agents.graph import run_agent
+from app.main import app
 from app.schemas import JobStatus
-
+from fastapi.testclient import TestClient
 
 # ============================================================
 # Fixtures
@@ -180,24 +180,26 @@ class TestAgentLoop:
 class TestBaselineLoading:
     """Test that baselines load correctly for all 20 samples."""
 
-    def test_all_baselines_load(self):
+    @pytest.mark.asyncio
+    async def test_all_baselines_load(self):
         """All 20 samples should have loadable baselines."""
-        from app.agents.nodes import _load_baseline_outputs, _load_baseline_inputs
+        from app.agents.nodes import _load_baseline_inputs, _load_baseline_outputs
 
         samples_dir = Path(__file__).parent.parent.parent / "samples" / "cuda"
         for cu_file in sorted(samples_dir.glob("*.cu")):
-            outputs = _load_baseline_outputs(cu_file.name)
-            inputs = _load_baseline_inputs(cu_file.name)
+            outputs = await _load_baseline_outputs(cu_file.name)
+            inputs = await _load_baseline_inputs(cu_file.name)
             assert outputs, f"No baseline outputs for {cu_file.name}"
             assert inputs, f"No baseline inputs for {cu_file.name}"
 
-    def test_baseline_outputs_have_status(self):
+    @pytest.mark.asyncio
+    async def test_baseline_outputs_have_status(self):
         """Each baseline output should have a 'status' field."""
         from app.agents.nodes import _load_baseline_outputs
 
         samples_dir = Path(__file__).parent.parent.parent / "samples" / "cuda"
         for cu_file in sorted(samples_dir.glob("*.cu")):
-            outputs = _load_baseline_outputs(cu_file.name)
+            outputs = await _load_baseline_outputs(cu_file.name)
             assert "status" in outputs, f"{cu_file.name} baseline missing 'status' field"
 
 
@@ -215,10 +217,10 @@ class TestMiddleware:
 
     def test_rate_limiting_kicks_in(self, client):
         """After burst limit, should return 429."""
-        # Make many requests rapidly (burst is 20)
+        # Make many requests rapidly (burst is 100)
         statuses = []
-        for _ in range(25):
-            response = client.get("/api/samples")
+        for _ in range(110):
+            response = client.get("/api/jobs")
             statuses.append(response.status_code)
         # At least one should be rate limited (429)
         assert 429 in statuses, f"Expected rate limiting, got statuses: {set(statuses)}"

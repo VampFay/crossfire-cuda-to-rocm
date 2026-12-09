@@ -17,4 +17,27 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install ruff
-      - run: ruff check backend/app/ --ignore E501,F401,F841,E402
+      - run: ruff check backend/app/ backend/tests/
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FIREWORKS_API_KEY: test
+      ALLOW_STUB_FALLBACK: "true"
+      ALLOW_STUB_SANDBOX: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend test dependencies
+        run: |
+          pip install --no-cache-dir \
+            pytest pytest-asyncio fastapi uvicorn pydantic pydantic-settings \
+            langgraph langgraph-checkpoint-sqlite openai tenacity \
+            tree-sitter tree-sitter-cpp tree-sitter-python \
+            pygments numpy httpx python-dotenv loguru
+      - name: Run pytest
+        run: cd backend && python -m pytest tests/ -v

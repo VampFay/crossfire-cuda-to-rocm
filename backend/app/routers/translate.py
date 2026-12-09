@@ -12,7 +12,8 @@ Frontend polls GET /api/jobs/{job_id} or subscribes to:
 from __future__ import annotations
 
 import uuid
-from typing import Any, Dict
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from loguru import logger
@@ -32,7 +33,7 @@ router = APIRouter()
 async def translate(
     request: TranslateRequest,
     background_tasks: BackgroundTasks,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Translate a single CUDA file to ROCm.
 
@@ -73,7 +74,7 @@ async def translate(
         )
         rq_enqueued = True
         logger.info(f"Enqueued RQ job {job_id}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"RQ unavailable ({e}), using background task")
 
     # Fallback: run as FastAPI background task (non-blocking)
@@ -91,16 +92,15 @@ async def translate(
                 )
                 get_job_store().set(job_id, result)
                 logger.info(f"Background job {job_id} complete: {result.status}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.exception(f"Background job {job_id} failed: {e}")
                 from app.schemas import JobStatus
-                from datetime import datetime
                 result = TranslationResult(
                     job_id=job_id,
                     status=JobStatus.FAILED,
                     cuda_source=request.cuda_source,
                     error=str(e),
-                    completed_at=datetime.utcnow(),
+                    completed_at=datetime.now(UTC),
                 )
                 get_job_store().set(job_id, result)
 
@@ -139,18 +139,18 @@ async def translate_sync(request: TranslateRequest) -> TranslationResult:
         return result
     except Exception as e:
         logger.exception(f"Sync translation failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.post("/translate-repo")
-async def translate_repo(request: TranslateRepoRequest) -> Dict[str, Any]:
+async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
     """Translate an entire GitHub repository (batch)."""
     from app.utils.repo_cloner import fetch_repo_contents, parse_github_url
 
     try:
         owner, repo = parse_github_url(request.repo_url)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e
 
     batch_id = str(uuid.uuid4())
     logger.info(f"Repo translate request: batch={batch_id}, repo={owner}/{repo}")
@@ -190,8 +190,8 @@ async def translate_repo(request: TranslateRepoRequest) -> Dict[str, Any]:
                     result_ttl=86400,
                 )
                 rq_ok = True
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001
+                logger.debug(f"RQ enqueue failed ({e}), falling back to inline execution")
 
             if not rq_ok:
                 # Inline for dev (will block, but repo translation is less frequent)
@@ -215,11 +215,11 @@ async def translate_repo(request: TranslateRepoRequest) -> Dict[str, Any]:
 
     except Exception as e:
         logger.exception(f"Repo translation failed: {e}")
-        raise HTTPException(500, f"Repo translation failed: {str(e)}")
+        raise HTTPException(500, f"Repo translation failed: {e!s}") from e
 
 
 @router.get("/samples")
-async def list_samples() -> Dict[str, Any]:
+async def list_samples() -> dict[str, Any]:
     """List available CUDA sample programs."""
     from pathlib import Path
 
@@ -241,7 +241,7 @@ async def list_samples() -> Dict[str, Any]:
 
 
 @router.get("/samples/{filename}")
-async def get_sample(filename: str) -> Dict[str, str]:
+async def get_sample(filename: str) -> dict[str, str]:
     """Get a CUDA sample by filename."""
     from pathlib import Path
 

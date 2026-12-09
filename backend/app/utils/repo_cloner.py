@@ -10,7 +10,6 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import List, Optional
 
 from loguru import logger
 
@@ -37,7 +36,7 @@ def parse_github_url(url: str) -> tuple[str, str]:
 async def clone_repo(
     owner: str,
     repo: str,
-    target_dir: Optional[Path] = None,
+    target_dir: Path | None = None,
     depth: int = 1,
 ) -> Path:
     """Clone a GitHub repo (shallow clone)."""
@@ -60,7 +59,7 @@ async def clone_repo(
         stderr=asyncio.subprocess.PIPE,
     )
 
-    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+    _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
 
     if proc.returncode != 0:
         error_msg = stderr.decode(errors="replace")
@@ -72,8 +71,8 @@ async def clone_repo(
 def find_cuda_files(
     repo_path: Path,
     pattern: str = "**/*.cu",
-    exclude_dirs: Optional[set] = None,
-) -> List[Path]:
+    exclude_dirs: set | None = None,
+) -> list[Path]:
     """Find all CUDA files in a repo."""
     if exclude_dirs is None:
         exclude_dirs = {".git", "node_modules", "build", "dist", ".cache"}
@@ -115,7 +114,7 @@ async def fetch_repo_contents(
                 "size_bytes": f.stat().st_size,
                 "source": source,
             })
-        except Exception as e:
+        except OSError as e:
             logger.warning(f"Failed to read {f}: {e}")
 
     return {
