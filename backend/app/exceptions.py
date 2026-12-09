@@ -8,13 +8,11 @@ Convention:
 """
 from __future__ import annotations
 
-from typing import Optional
-
 
 class TranslationError(Exception):
     """Base exception for all translation-related errors."""
 
-    def __init__(self, message: str, details: Optional[dict] = None, suggestion: Optional[str] = None):
+    def __init__(self, message: str, details: dict | None = None, suggestion: str | None = None):
         super().__init__(message)
         self.message = message
         self.details = details or {}
@@ -23,42 +21,34 @@ class TranslationError(Exception):
 
 class CompileError(TranslationError):
     """Raised when hipcc compilation fails."""
-    pass
 
 
 class RunError(TranslationError):
     """Raised when running the translated binary fails."""
-    pass
 
 
 class ValidationError(TranslationError):
     """Raised when numerical diff against baseline fails."""
-    pass
 
 
 class ModelUnavailableError(TranslationError):
     """Raised when the LLM model (local or remote) is unavailable."""
-    pass
 
 
 class SandboxUnavailableError(TranslationError):
     """Raised when the ROCm sandbox container is not running."""
-    pass
 
 
 class AnalysisError(TranslationError):
     """Raised when static analysis of CUDA source fails."""
-    pass
 
 
 class BudgetExceeded(TranslationError):
     """Raised when a job budget limit is hit. Stops the agent loop immediately."""
-    pass
 
 
 class UnsupportedInputError(TranslationError):
     """Raised when input CUDA contains constructs outside the supported capability matrix."""
-    pass
 
 
 # ============================================================
@@ -101,7 +91,7 @@ ERROR_CATEGORIES = {
 }
 
 
-def classify_error(error: str) -> tuple[str, Optional[str]]:
+def classify_error(error: str) -> tuple[str, str | None]:
     """Classify an error string into a category and return a hint.
 
     Returns (category_key, hint) or ("unknown", None).

@@ -27,9 +27,7 @@ def get_checkpointer():
     persist across API restarts. See module docstring for rationale.
     """
     logger.info("Checkpointing disabled (v0.3.0) — jobs run without persistence")
-    return None
 
 
 async def close_checkpointer():
     """No-op — checkpointing disabled."""
-    pass

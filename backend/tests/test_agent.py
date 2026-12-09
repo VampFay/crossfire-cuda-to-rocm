@@ -2,7 +2,6 @@
 Tests for the agent routing logic.
 """
 import pytest
-
 from app.agents.routing import ModelRouter
 from app.schemas import AnalysisResult, ModelChoice, TranslationPattern
 

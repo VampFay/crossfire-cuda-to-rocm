@@ -13,7 +13,6 @@ manually before the hackathon.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
 
 from loguru import logger
 
@@ -53,7 +52,7 @@ class RAGRetriever:
                     self._embedding_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
                         model_name=settings.embedding_model,
                     )
-                except (ImportError, Exception) as e:
+                except Exception as e:  # noqa: BLE001
                     logger.info(f"sentence-transformers not available ({e}), using ChromaDB default embedding")
                     self._embedding_fn = None  # ChromaDB will use its default (all-MiniLM-L6-v2)
 
@@ -96,7 +95,7 @@ class RAGRetriever:
                 logger.info(f"RAG initialized: {self._collection.count()} chunks in collection")
                 return
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning(f"RAG init attempt {attempt + 1}/{self.MAX_INIT_RETRIES} failed: {e}")
                 if attempt == self.MAX_INIT_RETRIES - 1:
                     logger.warning(
@@ -138,14 +137,14 @@ class RAGRetriever:
 
         except ImportError as e:
             logger.warning(f"Could not import CURATED_CHUNKS from build_rag.py: {e}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Auto-populate failed: {e}")
 
     def retrieve(
         self,
         cuda_source: str,
-        top_k: Optional[int] = None,
-    ) -> List[str]:
+        top_k: int | None = None,
+    ) -> list[str]:
         """Retrieve relevant ROCm docs for a CUDA source.
 
         Args:
@@ -173,7 +172,7 @@ class RAGRetriever:
             logger.debug(f"RAG retrieved {len(chunks)} chunks for query: {query[:80]}...")
             return chunks
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"RAG retrieval failed: {e}")
             return []
 
@@ -198,7 +197,7 @@ class RAGRetriever:
         # CUDA API calls
         cuda_calls = re.findall(r"\bcuda(\w+)\s*\(", cuda_source)
         if cuda_calls:
-            parts.append(" ".join(set(f"cuda{c}" for c in cuda_calls)))
+            parts.append(" ".join({f"cuda{c}" for c in cuda_calls}))
 
         # Include headers
         includes = re.findall(r'#include\s+[<"]([^>"]+)[>"]', cuda_source)
@@ -216,7 +215,7 @@ class RAGRetriever:
 
         return " ".join(parts)[:1000]  # Cap at 1000 chars
 
-    def add_documents(self, documents: List[str], metadatas: List[dict] | None = None):
+    def add_documents(self, documents: list[str], metadatas: list[dict] | None = None):
         """Add documents to the ChromaDB collection.
 
         Used by scripts/build_rag.py to populate the RAG corpus.
@@ -246,5 +245,5 @@ class RAGRetriever:
             return 0
         try:
             return self._collection.count()
-        except Exception:
+        except Exception:  # noqa: BLE001
             return 0

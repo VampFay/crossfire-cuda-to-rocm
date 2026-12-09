@@ -16,15 +16,14 @@ import asyncio
 import os
 import re
 from pathlib import Path
-from typing import Optional
 
 from loguru import logger
-from openai import AsyncOpenAI
 from openai import (
-    APITimeoutError,
     APIConnectionError,
-    RateLimitError,
+    APITimeoutError,
+    AsyncOpenAI,
     InternalServerError,
+    RateLimitError,
 )
 from tenacity import (
     retry,
@@ -35,7 +34,6 @@ from tenacity import (
 
 from app.config import settings
 from app.models.base import BaseModelClient
-
 
 PROMPTS_DIR = Path(__file__).parent.parent.parent / "prompts"
 
@@ -51,13 +49,12 @@ def _load_prompt(name: str) -> str:
 class VLLMClient(BaseModelClient):
     """Client for local vLLM server (OpenAI-compatible API)."""
 
-    def __init__(self, model: Optional[str] = None, base_url: Optional[str] = None):
+    def __init__(self, model: str | None = None, base_url: str | None = None):
         super().__init__()
         self.model = model or settings.vllm_model
         self.base_url = base_url or settings.vllm_url
         normalized_url = self.base_url.rstrip("/")
-        if normalized_url.endswith("/v1"):
-            normalized_url = normalized_url[:-3]
+        normalized_url = normalized_url.removesuffix("/v1")
         self.client = AsyncOpenAI(
             base_url=f"{normalized_url}/v1",
             api_key="EMPTY",
@@ -111,8 +108,7 @@ class VLLMClient(BaseModelClient):
         input_chars = sum(len(m["content"]) for m in messages)
         estimated_input_tokens = input_chars // 4  # rough: 4 chars per token
         max_output = min(settings.vllm_max_tokens, 8192 - estimated_input_tokens - 100)
-        if max_output < 256:
-            max_output = 256  # minimum viable output
+        max_output = max(max_output, 256)  # minimum viable output
 
         response = await self.client.chat.completions.create(
             model=self.model,
@@ -136,7 +132,7 @@ class VLLMClient(BaseModelClient):
         self,
         cuda_source: str,
         rag_context: str = "",
-        error_feedback: Optional[str] = None,
+        error_feedback: str | None = None,
     ) -> str:
         """Translate CUDA source via local vLLM server.
 
@@ -187,7 +183,7 @@ class VLLMClient(BaseModelClient):
         self,
         cuda_source: str,
         rag_context: str = "",
-        error_feedback: Optional[str] = None,
+        error_feedback: str | None = None,
     ):
         """Stream translation tokens from vLLM. Yields token strings."""
         system_prompt = self._debug_prompt if error_feedback else self._simple_prompt
@@ -218,7 +214,7 @@ class VLLMClient(BaseModelClient):
                 if hasattr(chunk, "usage") and chunk.usage is not None:
                     self.tokens_used += chunk.usage.total_tokens or 0
 
-        except (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError) as e:
+        except (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError):
             if self._allow_stub_fallback():
                 self.used_stub = True
                 yield self._stub_translate(cuda_source)

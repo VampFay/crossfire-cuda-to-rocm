@@ -6,11 +6,8 @@ Verifies that:
 - Output parsing correctly extracts JSON from between markers
 - Stub mode (when allowed) returns explicit failure, not fake success
 """
-import os
 import pytest
-
 from app.sandbox.compiler import SandboxClient
-from app.schemas import CompileResult, RunResult
 
 
 class TestSandboxStubBehavior:

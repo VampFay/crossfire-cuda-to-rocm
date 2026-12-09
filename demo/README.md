@@ -12,7 +12,3 @@ Shows CUDA code translated to ROCm and validated on AMD MI300X.
 - GPU: AMD MI300X
 - ROCm: 7.2.3
 - Translation: hipify-clang + Gemma 4 12B
-
-## Live demo
-
-http://129.212.185.42:8000/ui/

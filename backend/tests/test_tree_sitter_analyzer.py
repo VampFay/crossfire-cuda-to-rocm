@@ -3,15 +3,12 @@ Tests for the tree-sitter enhanced CUDA analyzer.
 Verifies both tree-sitter and regex fallback modes work correctly.
 """
 import pytest
-
 from app.analyzers.cuda_analyzer import (
-    CudaAnalyzer,
     _analyze_with_tree_sitter,
     _extract_includes,
     _init_tree_sitter,
     analyze_cuda,
 )
-
 
 # ============================================================
 # Test fixtures

@@ -52,7 +52,7 @@ def translate_task(
         )
         return job_id
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.exception(f"[RQ] Job {job_id} failed: {e}")
 
         # Store failure result

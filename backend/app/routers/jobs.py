@@ -6,13 +6,11 @@ dynamic routes (/jobs/{job_id}) so FastAPI matches them first.
 """
 from __future__ import annotations
 
-from typing import List
-
 from fastapi import APIRouter, HTTPException
 from loguru import logger
 
 from app.jobs.store import get_job_store
-from app.schemas import JobStatusResponse, TranslationResult, VerificationLevel
+from app.schemas import JobStatusResponse, TranslationResult
 
 router = APIRouter()
 
@@ -51,8 +49,8 @@ async def clear_jobs() -> dict:
     return {"cleared": count}
 
 
-@router.get("/jobs", response_model=List[JobStatusResponse])
-async def list_jobs(limit: int = 50) -> List[JobStatusResponse]:
+@router.get("/jobs", response_model=list[JobStatusResponse])
+async def list_jobs(limit: int = 50) -> list[JobStatusResponse]:
     """List recent jobs with real progress and verification level."""
     store = get_job_store()
     jobs = store.list(limit=limit)

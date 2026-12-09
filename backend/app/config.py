@@ -5,7 +5,6 @@ Loads from environment variables with sensible defaults.
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import List
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -73,7 +72,7 @@ class Settings(BaseSettings):
     demo_basic_auth_pass: str = ""
 
     @property
-    def cors_origins_list(self) -> List[str]:
+    def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property

@@ -16,8 +16,7 @@ States:
 """
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Optional
+from datetime import UTC, datetime
 
 from langgraph.graph import END, StateGraph
 from loguru import logger
@@ -35,18 +34,17 @@ from app.config import settings
 from app.schemas import (
     AnalysisResult,
     DiffResult,
-    GPUMetrics,
     GPUAttestation,
+    GPUMetrics,
     IterationRecord,
-    JobStatus,
     JobBudget,
+    JobStatus,
     MigrationStrategy,
     ModelChoice,
     TranslationResult,
     VerificationLevel,
 )
 from app.ws.handler import broadcast
-
 
 # ============================================================
 # Conditional edge logic
@@ -176,7 +174,7 @@ async def run_agent(
     cuda_source: str,
     filename: str = "input.cu",
     force_remote: bool = False,
-    max_iterations: Optional[int] = None,
+    max_iterations: int | None = None,
 ) -> TranslationResult:
     """
     Run the full translation agent on a CUDA source file.
@@ -225,11 +223,11 @@ async def run_agent(
                 gpu_attestation=None,
                 cache_hit=True,
                 budget=budget,
-                completed_at=datetime.utcnow(),
+                completed_at=datetime.now(UTC),
             )
             await broadcast(job_id, "result", result.model_dump(mode="json"))
             return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(f"Translation memory lookup failed: {e}")
 
     # ---- Normal agent flow ----
@@ -323,7 +321,7 @@ async def run_agent(
         if attestation_data:
             try:
                 gpu_attestation = GPUAttestation(**attestation_data)
-            except Exception as e:
+            except (TypeError, ValueError) as e:
                 logger.warning(f"Failed to parse GPU attestation from state: {e}")
         # Always collect fresh as fallback
         if gpu_attestation is None:
@@ -334,7 +332,7 @@ async def run_agent(
                 if attestation_data:
                     gpu_attestation = GPUAttestation(**attestation_data)
                     logger.info(f"Collected fresh GPU attestation: {gpu_attestation.gpu_model}")
-            except Exception as e:
+            except (OSError, TypeError, ValueError) as e:
                 logger.warning(f"Fresh GPU attestation collection failed: {e}")
 
         result = TranslationResult(
@@ -355,7 +353,7 @@ async def run_agent(
             stub_mode=stub_mode,
             budget=budget,
             error=final_state.get("error"),
-            completed_at=datetime.utcnow(),
+            completed_at=datetime.now(UTC),
         )
 
         # ---- Store successful translations in memory ----
@@ -377,13 +375,13 @@ async def run_agent(
                     model_used=result.iterations[0].model_used.value if result.iterations else "unknown",
                     max_abs_error=result.diff.max_abs_error if result.diff else None,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning(f"Failed to store in translation memory: {e}")
 
         await broadcast(job_id, "result", result.model_dump(mode="json"))
         return result
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.exception(f"Agent failed: {e}")
         await broadcast(job_id, "error", {"message": str(e)})
 
@@ -394,5 +392,5 @@ async def run_agent(
             cuda_source=cuda_source,
             error=str(e),
             budget=budget,
-            completed_at=datetime.utcnow(),
+            completed_at=datetime.now(UTC),
         )

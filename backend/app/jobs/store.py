@@ -7,7 +7,6 @@ This replaces the old in-memory `_jobs` dict in routers/translate.py.
 from __future__ import annotations
 
 import threading
-from typing import Optional
 
 from loguru import logger
 
@@ -38,7 +37,7 @@ class JobStore:
             self._redis.ping()
             self._use_redis = True
             logger.info(f"JobStore: Redis connected at {settings.redis_url}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"JobStore: Redis unavailable ({e}), using in-memory fallback")
             self._use_redis = False
 
@@ -54,7 +53,7 @@ class JobStore:
             with self._lock:
                 self._memory[job_id] = data
 
-    def get(self, job_id: str) -> Optional[TranslationResult]:
+    def get(self, job_id: str) -> TranslationResult | None:
         """Get a translation result by job_id."""
         try:
             if self._use_redis:
@@ -67,7 +66,7 @@ class JobStore:
                 return None
 
             return TranslationResult.model_validate_json(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.error(f"JobStore.get failed for {job_id}: {e}")
             return None
 
@@ -93,8 +92,8 @@ class JobStore:
                 if data:
                     try:
                         results.append(TranslationResult.model_validate_json(data))
-                    except Exception:
-                        pass
+                    except ValueError as e:
+                        logger.debug(f"Skipping invalid cached job {key}: {e}")
             return results
         else:
             with self._lock:
@@ -103,8 +102,8 @@ class JobStore:
             for data in items:
                 try:
                     results.append(TranslationResult.model_validate_json(data))
-                except Exception:
-                    pass
+                except ValueError as e:
+                    logger.debug(f"Skipping invalid in-memory job: {e}")
             return results
 
     def clear(self) -> int:
@@ -130,7 +129,7 @@ class JobStore:
 
 
 # Singleton
-_job_store: Optional[JobStore] = None
+_job_store: JobStore | None = None
 
 
 def get_job_store() -> JobStore:

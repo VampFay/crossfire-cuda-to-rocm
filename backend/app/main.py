@@ -7,16 +7,18 @@ import asyncio
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from loguru import logger
 
 from app import __version__
 from app.config import settings
+from app.middleware.basic_auth import BasicAuthMiddleware
+from app.middleware.rate_limit import RateLimitMiddleware
 from app.routers import jobs, memory, stream, translate
 from app.ws.handler import router as ws_router
-
 
 # ============================================================
 # Lifespan — startup and shutdown hooks
@@ -50,7 +52,7 @@ async def lifespan(app: FastAPI):
             logger.info("  Sandbox: AVAILABLE (Direct hipcc mode)")
         else:
             logger.warning("  Sandbox: NOT AVAILABLE")
-    except Exception as e:
+    except (ImportError, OSError, RuntimeError) as e:
         logger.warning(f"  Sandbox check failed: {e}")
 
     # Check vLLM availability
@@ -62,18 +64,15 @@ async def lifespan(app: FastAPI):
                 logger.info("  vLLM: AVAILABLE")
             else:
                 logger.warning(f"  vLLM: status {resp.status_code}")
-    except Exception as e:
+    except (ImportError, OSError, ValueError) as e:
         logger.warning(f"  vLLM not reachable: {e}")
 
     # Check HIPIFY availability
-    try:
-        import shutil
-        if shutil.which("hipify-clang") or shutil.which("hipify-perl"):
-            logger.info("  HIPIFY: AVAILABLE")
-        else:
-            logger.info("  HIPIFY: not on PATH (will use LLM-only mode)")
-    except Exception:
-        pass
+    import shutil
+    if shutil.which("hipify-clang") or shutil.which("hipify-perl"):
+        logger.info("  HIPIFY: AVAILABLE")
+    else:
+        logger.info("  HIPIFY: not on PATH (will use LLM-only mode)")
 
     logger.info(f"Startup complete in {time.time() - startup_time:.2f}s")
 
@@ -85,14 +84,14 @@ async def lifespan(app: FastAPI):
         from app.agents.routing import ModelRouter
         router = ModelRouter()
         await router.close()
-    except Exception as e:
+    except (ImportError, OSError, RuntimeError) as e:
         logger.warning(f"Error closing model clients: {e}")
 
     try:
         from app.agents.checkpointer import close_checkpointer
         await close_checkpointer()
-    except Exception:
-        pass
+    except (ImportError, RuntimeError) as e:
+        logger.debug(f"Checkpointer shutdown skipped: {e}")
 
     try:
         from app.jobs.store import get_job_store
@@ -104,8 +103,8 @@ async def lifespan(app: FastAPI):
                 await aclose()
             else:
                 store._redis.close()
-    except Exception:
-        pass
+    except (ImportError, OSError, RuntimeError) as e:
+        logger.debug(f"JobStore shutdown skipped: {e}")
 
     logger.info("Shutdown complete.")
 
@@ -138,12 +137,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=1000)
-
-from app.middleware.basic_auth import BasicAuthMiddleware
-from app.middleware.rate_limit import RateLimitMiddleware
 app.add_middleware(BasicAuthMiddleware)
-
-
 app.add_middleware(RateLimitMiddleware, requests_per_minute=60, burst=100)
 
 
@@ -166,9 +160,10 @@ async def root():
 @app.get("/health", tags=["meta"], response_model=None)
 async def health():
     """Health check — used by Docker and load balancers. Async throughout."""
-    import httpx
     import shutil
     import subprocess
+
+    import httpx
 
     from app.schemas import HealthResponse
 
@@ -182,10 +177,10 @@ async def health():
         try:
             result = await asyncio.to_thread(
                 subprocess.run, ["rocm-smi", "--showproductname"],
-                capture_output=True, text=True, timeout=2,
+                check=False, capture_output=True, text=True, timeout=2,
             )
             return result.returncode == 0
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             return False
 
     # Check sandbox (async via to_thread)
@@ -194,10 +189,10 @@ async def health():
             result = await asyncio.to_thread(
                 subprocess.run,
                 ["docker", "ps", "--filter", f"name={settings.sandbox_container}", "-q"],
-                capture_output=True, text=True, timeout=2,
+                check=False, capture_output=True, text=True, timeout=2,
             )
             return bool(result.stdout.strip())
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             return False
 
     amd_available = await _check_amd()
@@ -212,8 +207,8 @@ async def health():
         async with httpx.AsyncClient() as http:
             resp = await http.get(f"{settings.vllm_url}/health", timeout=2.0)
             vllm_available = resp.status_code == 200
-    except Exception:
-        pass
+    except (httpx.HTTPError, OSError) as e:
+        logger.debug(f"vLLM health probe failed: {e}")
 
     # Check HIPIFY
     hipify_available = bool(shutil.which("hipify-clang") or shutil.which("hipify-perl"))
@@ -260,6 +255,7 @@ async def ui_index():
     Includes cache-busting headers so browsers always fetch the latest version.
     """
     from pathlib import Path
+
     from fastapi.responses import HTMLResponse
     ui_path = Path(__file__).parent / "ui" / "index.html"
     if ui_path.exists():
@@ -277,9 +273,6 @@ async def ui_index():
 # ============================================================
 # Exception handlers
 # ============================================================
-
-from fastapi import Request
-from fastapi.responses import JSONResponse
 
 
 @app.exception_handler(Exception)

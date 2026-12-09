@@ -7,7 +7,10 @@ across all translations, enabling HTTP connection pooling.
 from __future__ import annotations
 
 import threading
-from typing import Optional
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Self
 
 from loguru import logger
 
@@ -19,10 +22,10 @@ from app.schemas import AnalysisResult, ModelChoice
 class ModelRouter:
     """Singleton router that caches model clients for connection reuse."""
 
-    _instance: Optional["ModelRouter"] = None
+    _instance: ModelRouter | None = None
     _lock = threading.Lock()
 
-    def __new__(cls) -> "ModelRouter":
+    def __new__(cls) -> Self:
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
@@ -33,8 +36,8 @@ class ModelRouter:
     def __init__(self):
         if self._initialized:
             return
-        self._local_model: Optional[VLLMClient] = None
-        self._remote_model: Optional[FireworksClient] = None
+        self._local_model: VLLMClient | None = None
+        self._remote_model: FireworksClient | None = None
         self._initialized = True
 
     def reset_counters(self):

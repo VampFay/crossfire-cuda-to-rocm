@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Optional
 
 
 class BaseModelClient(ABC):
@@ -17,7 +16,7 @@ class BaseModelClient(ABC):
         self,
         cuda_source: str,
         rag_context: str = "",
-        error_feedback: Optional[str] = None,
+        error_feedback: str | None = None,
     ) -> str:
         """Translate CUDA source to ROCm.
 

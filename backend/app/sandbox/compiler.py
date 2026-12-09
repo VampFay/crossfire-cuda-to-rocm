@@ -24,13 +24,13 @@ import shutil
 import subprocess
 import time
 import uuid
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
 from app.config import settings
 from app.schemas import CompileResult, DiffResult, RunResult
-
 
 # Filename whitelist — same regex as TranslateRequest validator.
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_\-\.]+$")
@@ -56,7 +56,7 @@ class SandboxClient:
     OUTPUT_BEGIN_MARKER = "===OUTPUT_BEGIN==="
     OUTPUT_END_MARKER = "===OUTPUT_END==="
 
-    def __init__(self, container: Optional[str] = None):
+    def __init__(self, container: str | None = None):
         self.container = container or settings.sandbox_container
 
     # ============================================================
@@ -68,20 +68,20 @@ class SandboxClient:
         try:
             docker_check = subprocess.run(
                 ["docker", "--version"],
-                capture_output=True, text=True, timeout=2,
+                check=False, capture_output=True, text=True, timeout=2,
             )
             if docker_check.returncode != 0:
                 return False
-        except (FileNotFoundError, Exception):
+        except (OSError, subprocess.SubprocessError):
             return False
 
         try:
             result = subprocess.run(
                 ["docker", "ps", "--filter", f"name={self.container}", "-q"],
-                capture_output=True, text=True, timeout=2,
+                check=False, capture_output=True, text=True, timeout=2,
             )
             return bool(result.stdout.strip())
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             return False
 
     def is_direct_mode(self) -> bool:
@@ -96,14 +96,14 @@ class SandboxClient:
     # GPU attestation — captures hardware evidence for every result
     # ============================================================
 
-    def collect_attestation(self) -> Dict[str, Any]:
+    def collect_attestation(self) -> dict[str, Any]:
         """Collect GPU attestation evidence (hipcc version, ROCm version, driver).
 
         Called at compile time so every result carries proof of which hardware
         and toolchain it ran on. Never fabricates — returns stub_mode=True if
         anything is unavailable.
         """
-        attestation: Dict[str, Any] = {
+        attestation: dict[str, Any] = {
             "gpu_model": "",
             "architecture": "",
             "rocm_version": "",
@@ -115,11 +115,14 @@ class SandboxClient:
 
         try:
             # hipcc version
-            r = subprocess.run(["hipcc", "--version"], capture_output=True, text=True, timeout=3)
+            r = subprocess.run(
+                ["hipcc", "--version"],
+                check=False, capture_output=True, text=True, timeout=3,
+            )
             if r.returncode == 0:
                 attestation["hipcc_version"] = r.stdout.strip().split("\n")[0] if r.stdout else ""
-        except Exception:
-            pass
+        except (OSError, subprocess.SubprocessError) as e:
+            logger.debug(f"hipcc version check failed: {e}")
 
         try:
             # ROCm version (from /opt/rocm/.info/version or rocminfo)
@@ -128,14 +131,14 @@ class SandboxClient:
                     with open(path) as f:
                         attestation["rocm_version"] = f.read().strip()
                     break
-        except Exception:
-            pass
+        except OSError as e:
+            logger.debug(f"ROCm version file read failed: {e}")
 
         try:
             # GPU model + driver from rocm-smi
             r = subprocess.run(
                 ["rocm-smi", "--showproductname"],
-                capture_output=True, text=True, timeout=3,
+                check=False, capture_output=True, text=True, timeout=3,
             )
             if r.returncode == 0 and r.stdout:
                 out = r.stdout
@@ -150,14 +153,14 @@ class SandboxClient:
                 elif "MI100" in out or "mi100" in out.lower():
                     attestation["gpu_model"] = "AMD Instinct MI100"
                     attestation["architecture"] = "gfx908"
-        except Exception:
-            pass
+        except (OSError, subprocess.SubprocessError) as e:
+            logger.debug(f"rocm-smi check failed: {e}")
 
         # If rocm-smi didn't find a GPU name, try rocminfo
         if not attestation["gpu_model"]:
             try:
                 r = subprocess.run(
-                    ["rocminfo"], capture_output=True, text=True, timeout=5,
+                    ["rocminfo"], check=False, capture_output=True, text=True, timeout=5,
                 )
                 if r.returncode == 0 and r.stdout:
                     out = r.stdout
@@ -174,8 +177,8 @@ class SandboxClient:
                     elif "MI300" in out:
                         attestation["gpu_model"] = "AMD Instinct MI300X"
                         attestation["architecture"] = "gfx942"
-            except Exception:
-                pass
+            except (OSError, subprocess.SubprocessError) as e:
+                logger.debug(f"rocminfo check failed: {e}")
 
         # Final fallback: check if /dev/kfd exists (GPU device file)
         if not attestation["gpu_model"] and os.path.exists("/dev/kfd"):
@@ -250,21 +253,21 @@ class SandboxClient:
                     compiler_version=attestation.get("hipcc_version"),
                 )
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return CompileResult(
                 success=False,
                 errors=f"Compile timeout after {settings.sandbox_timeout}s",
                 compile_time_ms=settings.sandbox_timeout * 1000,
             )
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             logger.exception(f"Compile exception: {e}")
             return CompileResult(success=False, errors=f"Compile exception: {e}")
 
     async def run(
         self,
         binary_path: str,
-        inputs: Dict[str, Any],
-        timeout: Optional[int] = None,
+        inputs: dict[str, Any],
+        timeout: int | None = None,
     ) -> RunResult:
         """Run a compiled binary via `docker exec`, feeding inputs as JSON on stdin."""
         if not self.is_available():
@@ -309,13 +312,13 @@ class SandboxClient:
                     exit_code=proc.returncode,
                 )
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return RunResult(
                 success=False,
                 stderr=f"Runtime timeout after {timeout}s",
                 runtime_ms=timeout * 1000,
             )
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             logger.exception(f"Run exception: {e}")
             return RunResult(success=False, stderr=str(e))
 
@@ -340,8 +343,7 @@ class SandboxClient:
         bin_path = f"/tmp/{job_id}_out"
 
         try:
-            with open(src_path, "w") as f:
-                f.write(hip_source)
+            await asyncio.to_thread(Path(src_path).write_text, hip_source)
         except OSError as e:
             return CompileResult(success=False, errors=f"Failed to write source: {e}")
 
@@ -356,17 +358,18 @@ class SandboxClient:
                 stderr=asyncio.subprocess.PIPE,
             )
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self._cleanup_files(src_path, bin_path)
             return CompileResult(
                 success=False,
                 errors=f"Compile timeout after {timeout}s",
                 compile_time_ms=timeout * 1000,
             )
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError) as e:
+            self._cleanup_files(src_path, bin_path)
             return CompileResult(
                 success=False,
-                errors="hipcc not found — not running inside ROCm container",
+                errors=f"hipcc unavailable — not running inside ROCm container ({e})",
             )
 
         compile_time_ms = int((time.time() - start) * 1000)
@@ -393,8 +396,8 @@ class SandboxClient:
     async def run_direct(
         self,
         binary_path: str,
-        inputs: Dict[str, Any],
-        timeout: Optional[int] = None,
+        inputs: dict[str, Any],
+        timeout: int | None = None,
     ) -> RunResult:
         """Run binary directly (when running inside the ROCm container)."""
         timeout = timeout or settings.sandbox_timeout
@@ -412,16 +415,16 @@ class SandboxClient:
                 proc.communicate(input=input_json),
                 timeout=timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return RunResult(
                 success=False,
                 stderr=f"Runtime timeout after {timeout}s",
                 runtime_ms=timeout * 1000,
             )
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError):
             return RunResult(
                 success=False,
-                stderr=f"Binary not found: {binary_path}",
+                stderr=f"Binary not executable or not found: {binary_path}",
             )
 
         runtime_ms = int((time.time() - start) * 1000)
@@ -448,8 +451,8 @@ class SandboxClient:
 
     def diff(
         self,
-        actual: Dict[str, Any],
-        baseline: Dict[str, Any],
+        actual: dict[str, Any],
+        baseline: dict[str, Any],
         threshold: float = 1e-5,
         baseline_source: str = "analytical",
     ) -> DiffResult:
@@ -535,7 +538,7 @@ class SandboxClient:
     # Output parsing
     # ============================================================
 
-    def _parse_output(self, stdout: str) -> Dict[str, Any]:
+    def _parse_output(self, stdout: str) -> dict[str, Any]:
         """Parse binary stdout into a dict of outputs.
 
         Strategy:
@@ -564,7 +567,7 @@ class SandboxClient:
     # Internal helpers
     # ============================================================
 
-    async def _exec(self, cmd: str, stdin: Optional[str] = None):
+    async def _exec(self, cmd: str, stdin: str | None = None):
         """Execute a command in the sandbox container via docker exec.
 
         Note: `cmd` is only ever constructed from sanitized filenames inside
@@ -593,5 +596,5 @@ class SandboxClient:
         if self.is_available():
             try:
                 await self._exec(f"rm -f /workspace/{job_id}_*")
-            except Exception:
-                pass
+            except (OSError, TimeoutError) as e:
+                logger.debug(f"Sandbox cleanup failed for {job_id}: {e}")

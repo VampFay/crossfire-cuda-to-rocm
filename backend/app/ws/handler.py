@@ -4,8 +4,7 @@ WebSocket handler for live job status updates.
 from __future__ import annotations
 
 import json
-from datetime import datetime
-from typing import Dict, Set
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from loguru import logger
@@ -14,7 +13,7 @@ router = APIRouter()
 
 
 # Per-job subscriber sets
-_subscribers: Dict[str, Set[WebSocket]] = {}
+_subscribers: dict[str, set[WebSocket]] = {}
 
 
 @router.websocket("/ws/jobs/{job_id}")
@@ -62,14 +61,14 @@ async def broadcast(job_id: str, message_type: str, data: dict):
         "type": message_type,
         "job_id": job_id,
         "data": data,
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
     dead: list = []
     for ws in _subscribers[job_id]:
         try:
             await ws.send_json(msg)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Failed to send WS message: {e}")
             dead.append(ws)
 

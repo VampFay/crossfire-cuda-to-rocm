@@ -8,15 +8,15 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Optional
+from typing import ClassVar
 
 from loguru import logger
-from openai import AsyncOpenAI
 from openai import (
-    APITimeoutError,
     APIConnectionError,
-    RateLimitError,
+    APITimeoutError,
+    AsyncOpenAI,
     InternalServerError,
+    RateLimitError,
 )
 from tenacity import (
     retry,
@@ -27,7 +27,6 @@ from tenacity import (
 
 from app.config import settings
 from app.models.base import BaseModelClient
-
 
 # ============================================================
 # Prompt loading
@@ -54,13 +53,13 @@ class FireworksClient(BaseModelClient):
 
     # Pricing (approximate, per million tokens)
     # Source: https://fireworks.ai/pricing
-    PRICING = {
+    PRICING: ClassVar[dict[str, dict[str, float]]] = {
         "accounts/fireworks/models/gemma2-27b-it": {"input": 0.70, "output": 1.40},
         "accounts/fireworks/models/deepseek-coder-v3-instruct": {"input": 0.50, "output": 1.20},
         "default": {"input": 0.70, "output": 1.40},
     }
 
-    def __init__(self, model: Optional[str] = None):
+    def __init__(self, model: str | None = None):
         super().__init__()
         self.model = model or settings.fireworks_model
         self.client = AsyncOpenAI(
@@ -83,7 +82,7 @@ class FireworksClient(BaseModelClient):
         self,
         cuda_source: str,
         rag_context: str = "",
-        error_feedback: Optional[str] = None,
+        error_feedback: str | None = None,
     ) -> str:
         """Translate CUDA source via Fireworks AI API.
 

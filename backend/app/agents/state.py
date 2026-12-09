@@ -7,7 +7,7 @@ and optional keys with .get() (returns None if missing).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Any, TypedDict
 
 from app.schemas import AnalysisResult, MigrationStrategy, ModelChoice
 
@@ -34,10 +34,10 @@ class AgentState(RequiredAgentState, total=False):
     rag_context: str
 
     # Translation
-    translated_code: Optional[str]
+    translated_code: str | None
     iteration: int
     model_used: ModelChoice
-    error_feedback: Optional[str]
+    error_feedback: str | None
 
     # Per-iteration metrics (consumed by diff_node)
     last_iter_tokens: int
@@ -45,14 +45,14 @@ class AgentState(RequiredAgentState, total=False):
     last_iter_latency: int
 
     # Validation
-    compile_result: Optional[Dict[str, Any]]
-    run_result: Optional[Dict[str, Any]]
-    diff_result: Optional[Dict[str, Any]]
-    gpu_metrics: Optional[Dict[str, Any]]
-    gpu_attestation: Optional[Dict[str, Any]]
+    compile_result: dict[str, Any] | None
+    run_result: dict[str, Any] | None
+    diff_result: dict[str, Any] | None
+    gpu_metrics: dict[str, Any] | None
+    gpu_attestation: dict[str, Any] | None
 
     # Bookkeeping
-    history: List[Dict[str, Any]]
+    history: list[dict[str, Any]]
     total_tokens: int
     total_cost_usd: float
     total_latency_ms: int
@@ -61,7 +61,7 @@ class AgentState(RequiredAgentState, total=False):
 
     # Output
     status: str
-    error: Optional[str]
+    error: str | None
 
 
 def initial_state(
