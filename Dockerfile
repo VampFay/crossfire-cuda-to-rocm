@@ -32,6 +32,13 @@ COPY samples/ ./samples/
 
 WORKDIR /app/backend
 
+# ---- Non-root user ----
+RUN groupadd --gid 10001 crossfire && \
+    useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash crossfire && \
+    chown -R crossfire:crossfire /app
+
+USER crossfire
+
 # ---- Environment ----
 # MI300X is gfx942 — NO HSA_OVERRIDE_GFX_VERSION needed (that's for MI100/MI200)
 ENV PYTHONPATH=/app/backend \

@@ -8,7 +8,9 @@ the sandbox container and parses the output.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import signal
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -58,17 +60,40 @@ async def collect_gpu_metrics(container: str = "crossfire-sandbox") -> GPUMetric
     return metrics
 
 
+async def _kill_proc_group(proc: asyncio.subprocess.Process) -> None:
+    """Kill a timed-out subprocess's process group cleanly."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        await proc.wait()
+    except ProcessLookupError:
+        pass
+
+
 async def _collect_direct() -> GPUMetrics | None:
     """Collect GPU metrics by calling rocm-smi directly (inside ROCm container)."""
     metrics = GPUMetrics()
+    proc: asyncio.subprocess.Process | None = None
     try:
         proc = await asyncio.create_subprocess_exec(
             "rocm-smi", "--showproductname", "--showmeminfo", "vram",
             "--showgpuutil", "--showtemp", "--showpower",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
-        stdout, _stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
+        try:
+            stdout, _stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
+        except TimeoutError:
+            await _kill_proc_group(proc)
+            return None
         output = stdout.decode(errors="replace")
         metrics.raw_output = output[:2000]
 
@@ -107,9 +132,15 @@ async def _collect_docker(container: str) -> GPUMetrics | None:
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
 
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
+        except TimeoutError:
+            await _kill_proc_group(proc)
+            logger.warning("rocm-smi timed out")
+            return None
         output = stdout.decode(errors="replace")
         metrics.raw_output = output[:2000]
 

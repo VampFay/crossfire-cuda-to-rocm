@@ -24,12 +24,14 @@ services:
       - "/dev/dri:/dev/dri"
     group_add:
       - video
-    security_opt:
-      - seccomp:unconfined
-    cap_add:
-      - SYS_PTRACE
+    cap_drop:
+      - ALL
+    read_only: true
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=512m
     environment:
-      - PYTORCH_ROCM_ARCH=gfx942
+      - PYTORCH_ROCM_ARCH=${PYTORCH_ROCM_ARCH:-gfx942}
       # MI300X is gfx942 — NO HSA override needed.
       # HSA_OVERRIDE_GFX_VERSION is only for MI100 (gfx908) / MI200 (gfx90a).
     volumes:
@@ -40,10 +42,10 @@ services:
     command: sleep infinity
     deploy:
       resources:
-        reservations:
-          memory: 16G
+        limits:
+          memory: ${SANDBOX_MEMORY_GB:-8}G
     networks:
-      - crossfire-net
+      - sandbox-net
     restart: unless-stopped
     stop_grace_period: 30s
 
@@ -224,3 +226,6 @@ volumes:
 networks:
   crossfire-net:
     driver: bridge
+  sandbox-net:
+    driver: bridge
+    internal: true
