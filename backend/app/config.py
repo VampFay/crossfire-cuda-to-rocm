@@ -25,11 +25,44 @@ class Settings(BaseSettings):
     app_version: str = "1.0.0"
     debug: bool = False
 
+    # ---- Provider Routing ----
+    crossfire_provider: str = "auto"
+    crossfire_escalation_provider: str = ""
+
     # ---- Fireworks AI ----
     fireworks_api_key: str = Field(default="", description="Fireworks AI API key")
     fireworks_model: str = "accounts/fireworks/models/gemma2-27b-it"
     fireworks_max_tokens: int = 4096
     fireworks_temperature: float = 0.2
+
+    # ---- Anthropic ----
+    anthropic_api_key: str = Field(default="", description="Anthropic API key")
+    anthropic_model: str = "claude-sonnet-4-6"
+    anthropic_max_tokens: int = 8192
+    anthropic_temperature: float = 0.2
+
+    # ---- OpenAI ----
+    openai_api_key: str = Field(default="", description="OpenAI API key")
+    openai_model: str = "gpt-4o"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_max_tokens: int = 4096
+    openai_temperature: float = 0.2
+
+    # ---- Gemini (OpenAI-compat) ----
+    gemini_api_key: str = Field(default="", description="Google Gemini API key")
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+    # ---- OpenRouter ----
+    openrouter_api_key: str = Field(default="", description="OpenRouter API key")
+    openrouter_model: str = "anthropic/claude-sonnet-4-6"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+
+    # ---- Ollama (Local OpenAI-compat) ----
+    ollama_base_url: str = "http://localhost:11434/v1"
+    ollama_model: str = "qwen2.5-coder:14b"
+    ollama_max_tokens: int = 4096
+    ollama_temperature: float = 0.2
 
     # ---- vLLM (Local Model) ----
     vllm_url: str = "http://localhost:8001"
