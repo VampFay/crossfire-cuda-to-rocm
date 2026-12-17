@@ -6,20 +6,21 @@ import os
 from pathlib import Path
 
 import pytest
-from app.agents.graph import run_agent
-from app.cli import main as cli_main
-from app.config import settings
-from app.main import app
-from app.migration.build_migrator import (
+from fastapi.testclient import TestClient
+
+from crossfire.agents.graph import run_agent
+from crossfire.cli import main as cli_main
+from crossfire.config import settings
+from crossfire.main import app
+from crossfire.migration.build_migrator import (
     generate_build_patches,
     migrate_cmake,
     migrate_setup_py,
 )
-from app.migration.planner import resolve_dependency_dag
-from app.sandbox.compiler import SandboxClient
-from app.sandbox.profiler import parse_rocprofv3_output, profile_binary
-from app.schemas import CompileResult
-from fastapi.testclient import TestClient
+from crossfire.migration.planner import resolve_dependency_dag
+from crossfire.sandbox.compiler import SandboxClient
+from crossfire.sandbox.profiler import parse_rocprofv3_output, profile_binary
+from crossfire.schemas import CompileResult
 
 
 class TestWave1BClosures:
@@ -85,7 +86,7 @@ class TestWave1BClosures:
             return FakeProc()
 
         monkeypatch.setattr(SandboxClient, "is_available", lambda self: True)
-        monkeypatch.setattr("app.sandbox.compiler.asyncio.create_subprocess_exec", fake_exec)
+        monkeypatch.setattr("crossfire.sandbox.compiler.asyncio.create_subprocess_exec", fake_exec)
         monkeypatch.setattr(
             SandboxClient,
             "collect_attestation_async",
@@ -210,7 +211,7 @@ class TestMultiFileMigrationAndBuildPatches:
     def test_translate_repo_wires_planner_dag_and_build_patches(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from app.utils import repo_cloner
+        from crossfire.utils import repo_cloner
 
         clone_dir = tmp_path / "crossfire_repo_xyz" / "proj"
         inc_dir = clone_dir / "include"
@@ -233,7 +234,7 @@ class TestMultiFileMigrationAndBuildPatches:
 
         seen_include_dirs: list[list[str]] = []
 
-        from app.schemas import JobStatus, TranslationResult
+        from crossfire.schemas import JobStatus, TranslationResult
 
         async def real_result_run_agent(**kwargs):
             seen_include_dirs.append(kwargs.get("include_dirs") or [])
@@ -245,8 +246,8 @@ class TestMultiFileMigrationAndBuildPatches:
             )
 
         monkeypatch.setattr(repo_cloner, "fetch_repo_contents", fake_fetch)
-        monkeypatch.setattr("app.agents.graph.run_agent", real_result_run_agent)
-        monkeypatch.setattr("app.config.settings.redis_url", "redis://127.0.0.1:1/0")
+        monkeypatch.setattr("crossfire.agents.graph.run_agent", real_result_run_agent)
+        monkeypatch.setattr("crossfire.config.settings.redis_url", "redis://127.0.0.1:1/0")
 
         resp = TestClient(app).post(
             "/api/translate-repo",
@@ -311,7 +312,7 @@ class TestRocprofv3Profiler:
     async def test_profile_binary_not_installed_degrades_gracefully(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("app.sandbox.profiler.shutil.which", lambda name: None)
+        monkeypatch.setattr("crossfire.sandbox.profiler.shutil.which", lambda name: None)
         res = await profile_binary("/tmp/does_not_matter")
         assert res.status == "NOT_INSTALLED"
         assert res.benchmark is None

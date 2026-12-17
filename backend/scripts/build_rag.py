@@ -26,11 +26,11 @@ from pathlib import Path
 
 from loguru import logger
 
-# Add backend to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+# Add src to path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
 
-from app.config import settings
-from app.rag.retriever import RAGRetriever
+from crossfire.config import settings
+from crossfire.rag.retriever import RAGRetriever
 
 # ============================================================
 # Curated ROCm API reference chunks

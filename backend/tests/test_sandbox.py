@@ -11,8 +11,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from app.config import settings
-from app.sandbox.compiler import SandboxClient, _detect_linker_flags, _parse_diagnostics
+
+from crossfire.config import settings
+from crossfire.sandbox.compiler import (
+    SandboxClient,
+    _detect_linker_flags,
+    _parse_diagnostics,
+)
 
 
 class TestSandboxDiff:
@@ -307,7 +312,7 @@ class TestSubprocessTimeoutsAndCleanup:
         spawn_mock = AsyncMock(return_value=fake_proc)
         killpg_mock = MagicMock()
         monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_mock)
-        monkeypatch.setattr("app.sandbox.compiler.os.killpg", killpg_mock)
+        monkeypatch.setattr("crossfire.sandbox.compiler.os.killpg", killpg_mock)
 
         res = await sandbox.compile("__global__ void k() {}", filename="kernel.hip")
 
@@ -333,7 +338,7 @@ class TestSubprocessTimeoutsAndCleanup:
         spawn_mock = AsyncMock(return_value=fake_proc)
         killpg_mock = MagicMock()
         monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_mock)
-        monkeypatch.setattr("app.sandbox.compiler.os.killpg", killpg_mock)
+        monkeypatch.setattr("crossfire.sandbox.compiler.os.killpg", killpg_mock)
 
         res = await sandbox.run("/tmp/crossfire_job_xyz/out", {"n": 4}, timeout=2)
 
@@ -437,8 +442,8 @@ class TestLinkerFlagsDiagnosticsAndAttestation:
                 return SimpleNamespace(returncode=0, stdout="GPU[0]: AMD Instinct MI300X\n")
             return SimpleNamespace(returncode=1, stdout="")
 
-        monkeypatch.setattr("app.sandbox.compiler.subprocess.run", fake_subproc_run)
-        monkeypatch.setattr("app.sandbox.compiler.os.path.exists", lambda _p: False)
+        monkeypatch.setattr("crossfire.sandbox.compiler.subprocess.run", fake_subproc_run)
+        monkeypatch.setattr("crossfire.sandbox.compiler.os.path.exists", lambda _p: False)
 
         sandbox = SandboxClient()
         sync_first = sandbox.collect_attestation()

@@ -6,8 +6,10 @@ from dataclasses import FrozenInstanceError
 
 import httpx
 import pytest
-from app.config import settings
-from app.models import (
+from tenacity import wait_none
+
+from crossfire.config import settings
+from crossfire.models import (
     AnthropicClient,
     BaseModelClient,
     FireworksClient,
@@ -15,7 +17,6 @@ from app.models import (
     ProviderRegistry,
     VLLMClient,
 )
-from tenacity import wait_none
 
 
 class TestAnthropicClient:

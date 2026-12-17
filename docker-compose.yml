@@ -152,11 +152,11 @@ services:
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8000
       - SANDBOX_CONTAINER=crossfire-sandbox
-      - PYTHONPATH=/app/backend
+      - PYTHONPATH=/app/src
       - ALLOW_STUB_FALLBACK=${ALLOW_STUB_FALLBACK:-false}
       - ALLOW_STUB_SANDBOX=${ALLOW_STUB_SANDBOX:-false}
     volumes:
-      - ./backend:/app/backend
+      - ./src:/app/src
       - ./samples:/app/samples:ro
     depends_on:
       redis:
@@ -194,11 +194,11 @@ services:
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8000
       - SANDBOX_CONTAINER=crossfire-sandbox
-      - PYTHONPATH=/app/backend
+      - PYTHONPATH=/app/src
       - ALLOW_STUB_FALLBACK=${ALLOW_STUB_FALLBACK:-false}
       - ALLOW_STUB_SANDBOX=${ALLOW_STUB_SANDBOX:-false}
     volumes:
-      - ./backend:/app/backend
+      - ./src:/app/src
       - ./samples:/app/samples:ro
     command: rq worker crossfire-queue --url redis://redis:6379/0
     depends_on:

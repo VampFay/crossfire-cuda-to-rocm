@@ -11,18 +11,19 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from app.agents.graph import run_agent
-from app.agents.nodes import compile_node, diff_node, parse_compiler_diagnostics
-from app.agents.routing import ModelRouter
-from app.agents.state import initial_state
-from app.config import settings
-from app.migration import hipify_adapter
-from app.migration.hipify_adapter import regex_hipify
-from app.models.base import ModelResponse
-from app.models.fireworks_client import FireworksClient
-from app.models.vllm_client import VLLMClient
-from app.rag.retriever import RAGRetriever
-from app.schemas import (
+
+from crossfire.agents.graph import run_agent
+from crossfire.agents.nodes import compile_node, diff_node, parse_compiler_diagnostics
+from crossfire.agents.routing import ModelRouter
+from crossfire.agents.state import initial_state
+from crossfire.config import settings
+from crossfire.migration import hipify_adapter
+from crossfire.migration.hipify_adapter import regex_hipify
+from crossfire.models.base import ModelResponse
+from crossfire.models.fireworks_client import FireworksClient
+from crossfire.models.vllm_client import VLLMClient
+from crossfire.rag.retriever import RAGRetriever
+from crossfire.schemas import (
     CompileResult,
     JobBudget,
     JobStatus,
@@ -31,7 +32,7 @@ from app.schemas import (
     RunResult,
 )
 
-PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parent.parent.parent / "src" / "crossfire" / "prompts"
 
 
 class TestRepairLoopAndHistory:
@@ -58,9 +59,9 @@ class TestRepairLoopAndHistory:
         )
 
         # Ensure translation memory cache doesn't intercept
-        monkeypatch.setattr("app.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
+        monkeypatch.setattr("crossfire.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
         monkeypatch.setattr(
-            "app.migration.hipify_adapter.hipify_file",
+            "crossfire.migration.hipify_adapter.hipify_file",
             AsyncMock(return_value=broken_hip),
         )
         monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: [])
@@ -80,18 +81,18 @@ class TestRepairLoopAndHistory:
         async def fake_run(self, binary_path: str, inputs: dict, timeout: int | None = None) -> RunResult:
             return RunResult(success=True, outputs={"val": 1.0}, exit_code=0)
 
-        monkeypatch.setattr("app.sandbox.compiler.SandboxClient.compile", fake_compile)
-        monkeypatch.setattr("app.sandbox.compiler.SandboxClient.run", fake_run)
+        monkeypatch.setattr("crossfire.sandbox.compiler.SandboxClient.compile", fake_compile)
+        monkeypatch.setattr("crossfire.sandbox.compiler.SandboxClient.run", fake_run)
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.collect_attestation",
+            "crossfire.sandbox.compiler.SandboxClient.collect_attestation",
             lambda self: {"gpu_model": "Test GPU", "stub_mode": True},
         )
         monkeypatch.setattr(
-            "app.agents.nodes._load_baseline_outputs",
+            "crossfire.agents.nodes._load_baseline_outputs",
             AsyncMock(return_value={"val": 1.0}),
         )
         monkeypatch.setattr(
-            "app.agents.nodes._load_baseline_inputs",
+            "crossfire.agents.nodes._load_baseline_inputs",
             AsyncMock(return_value={"N": 1}),
         )
 
@@ -160,11 +161,11 @@ class TestRepairLoopAndHistory:
         state["translated_code"] = "hipMalloc(&d, 4);"
 
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.compile",
+            "crossfire.sandbox.compiler.SandboxClient.compile",
             AsyncMock(return_value=CompileResult(success=False, errors="input.hip:1:1: error: boom")),
         )
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.collect_attestation",
+            "crossfire.sandbox.compiler.SandboxClient.collect_attestation",
             lambda self: {"gpu_model": "Test", "stub_mode": True},
         )
 
@@ -177,7 +178,7 @@ class TestRepairLoopAndHistory:
         state["run_result"] = {"success": False, "stderr": "segfault"}
         state["compile_result"] = {"success": True}
         monkeypatch.setattr(
-            "app.agents.nodes._load_baseline_outputs",
+            "crossfire.agents.nodes._load_baseline_outputs",
             AsyncMock(return_value={"val": 1.0}),
         )
         diff_out = await diff_node(state)
@@ -210,18 +211,18 @@ class TestBudgetAndOscillation:
     async def test_budget_exceeded_halts_agent_cleanly(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("app.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
+        monkeypatch.setattr("crossfire.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
         monkeypatch.setattr(
-            "app.migration.hipify_adapter.hipify_file",
+            "crossfire.migration.hipify_adapter.hipify_file",
             AsyncMock(return_value="hip_v0();"),
         )
         monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: [])
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.compile",
+            "crossfire.sandbox.compiler.SandboxClient.compile",
             AsyncMock(return_value=CompileResult(success=False, errors="input.hip:1:1: error: bad")),
         )
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.collect_attestation",
+            "crossfire.sandbox.compiler.SandboxClient.collect_attestation",
             lambda self: {"gpu_model": "Test", "stub_mode": True},
         )
 
@@ -254,9 +255,9 @@ class TestBudgetAndOscillation:
     async def test_budget_tokens_exceeded_halts_before_next_node(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("app.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
+        monkeypatch.setattr("crossfire.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
         monkeypatch.setattr(
-            "app.migration.hipify_adapter.hipify_file",
+            "crossfire.migration.hipify_adapter.hipify_file",
             AsyncMock(return_value=None),
         )
         monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: [])
@@ -285,24 +286,24 @@ class TestBudgetAndOscillation:
     async def test_budget_wall_time_exceeded_halts_cleanly(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("app.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
+        monkeypatch.setattr("crossfire.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
         monkeypatch.setattr(
-            "app.migration.hipify_adapter.hipify_file",
+            "crossfire.migration.hipify_adapter.hipify_file",
             AsyncMock(return_value="hip_v0();"),
         )
         monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: [])
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.compile",
+            "crossfire.sandbox.compiler.SandboxClient.compile",
             AsyncMock(return_value=CompileResult(success=False, errors="input.hip:1:1: error: bad")),
         )
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.collect_attestation",
+            "crossfire.sandbox.compiler.SandboxClient.collect_attestation",
             lambda self: {"gpu_model": "Test", "stub_mode": True},
         )
 
         ticks = iter([100.0, 100.1, 135.0, 135.1, 135.2])
-        monkeypatch.setattr("app.agents.graph.time.monotonic", lambda: next(ticks, 140.0))
-        monkeypatch.setattr("app.agents.nodes.time.monotonic", lambda: next(ticks, 140.0))
+        monkeypatch.setattr("crossfire.agents.graph.time.monotonic", lambda: next(ticks, 140.0))
+        monkeypatch.setattr("crossfire.agents.nodes.time.monotonic", lambda: next(ticks, 140.0))
 
         budget = JobBudget(max_attempts=5, max_wall_time_seconds=30)
         result = await run_agent(
@@ -321,19 +322,19 @@ class TestBudgetAndOscillation:
     async def test_oscillation_escalates_once_then_terminates_early(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("app.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
+        monkeypatch.setattr("crossfire.memory.store.get_memory", lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None))
         monkeypatch.setattr(settings, "fireworks_api_key", "test-fw-key")
         monkeypatch.setattr(
-            "app.migration.hipify_adapter.hipify_file",
+            "crossfire.migration.hipify_adapter.hipify_file",
             AsyncMock(return_value="same_broken_code();"),
         )
         monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: [])
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.compile",
+            "crossfire.sandbox.compiler.SandboxClient.compile",
             AsyncMock(return_value=CompileResult(success=False, errors="input.hip:1:1: error: undeclared")),
         )
         monkeypatch.setattr(
-            "app.sandbox.compiler.SandboxClient.collect_attestation",
+            "crossfire.sandbox.compiler.SandboxClient.collect_attestation",
             lambda self: {"gpu_model": "Test", "stub_mode": True},
         )
 

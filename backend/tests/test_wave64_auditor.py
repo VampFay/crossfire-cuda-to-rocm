@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from app.analyzers.wave64_auditor import (
+from crossfire.analyzers.wave64_auditor import (
     AuditFinding,
     audit_path,
     audit_source,
