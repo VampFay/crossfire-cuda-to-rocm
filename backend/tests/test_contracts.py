@@ -211,7 +211,7 @@ class TestModelResponseContract:
         assert not hasattr(client, "cost_usd")
 
         async def fake_create(**kwargs: object) -> object:
-            user_msg = kwargs["messages"][1]["content"]  # type: ignore[index]
+            user_msg = kwargs["messages"][-1]["content"]  # type: ignore[index]
             if "first" in user_msg:
                 await asyncio.sleep(0.02)
                 return SimpleNamespace(
