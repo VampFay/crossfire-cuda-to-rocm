@@ -3,7 +3,8 @@ Tests for the tree-sitter enhanced CUDA analyzer.
 Verifies both tree-sitter and regex fallback modes work correctly.
 """
 import pytest
-from app.analyzers.cuda_analyzer import (
+
+from crossfire.analyzers.cuda_analyzer import (
     _analyze_with_tree_sitter,
     _extract_includes,
     _init_tree_sitter,
@@ -147,27 +148,27 @@ class TestCudaAnalyzerEnhanced:
         assert result.has_warp_primitives is True
 
     def test_cublas_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(CUBLAS_CALL, "cublas.cu")
         assert TranslationPattern.CUBLAS in result.patterns
 
     def test_cudnn_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(CUDNN_CALL, "cudnn.cu")
         assert TranslationPattern.CUDNN in result.patterns
 
     def test_thrust_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(THRUST_CODE, "thrust.cu")
         assert TranslationPattern.THRUST in result.patterns
 
     def test_triton_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(TRITON_CODE, "triton.py")
         assert TranslationPattern.TRITON in result.patterns
 
     def test_pytorch_ext_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(PYTORCH_EXT, "ext.cu")
         assert TranslationPattern.PYTORCH_EXTENSION in result.patterns
 
@@ -212,17 +213,69 @@ class TestCudaAnalyzerEnhanced:
 class TestSampleRegression:
 
     def test_all_20_samples_analyze(self):
-        """All 20 CUDA samples should analyze without errors."""
+        """All 23 CUDA samples should analyze without errors."""
         from pathlib import Path
         samples_dir = Path(__file__).parent.parent.parent / "samples" / "cuda"
         sample_files = list(samples_dir.glob("*.cu"))
-        assert len(sample_files) == 20
+        assert len(sample_files) == 23
 
         for cu_file in sample_files:
             source = cu_file.read_text()
             result = analyze_cuda(source, cu_file.name)
             assert result is not None
             assert 0.0 <= result.difficulty_score <= 1.0
+
+
+class TestTreeSitterUtf8AndAccuracy:
+
+    def test_utf8_multibyte_chars_do_not_corrupt_extractions(self):
+        """Multi-byte UTF-8 chars (—, →) must not shift tree-sitter byte offsets."""
+        src = (
+            "// Banner — translate cuBLAS → hipBLAS — extra arrows →→→\n"
+            "__global__ void exact_kernel_name(float* out, int pred) {\n"
+            "    __shared__ float tile[64];\n"
+            "    uint64_t m = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, pred);\n"
+            "    tile[threadIdx.x] = (float)m;\n"
+            "}\n"
+        )
+        ts = _analyze_with_tree_sitter(src)
+        assert ts["kernel_count"] == 1
+        assert ts["has_shared_memory"] is True
+        assert ts["has_warp_primitives"] is True
+        assert "exact_kernel_name" in ts["function_names"]
+        assert "__ballot_sync" in ts["call_expressions"]
+
+    def test_tree_sitter_ignores_global_and_shared_in_comments_and_strings(self):
+        src = (
+            "// __global__ void fake_line_comment() {}\n"
+            "/* __global__ void fake_block_comment() { __shared__ float x[4]; } */\n"
+            "void real_host_fn() {\n"
+            '    const char* s = "__global__ void fake_string() {}";\n'
+            '    const char* s2 = "__shared__ __ballot_sync";\n'
+            "    // __shared__ float y[8];\n"
+            "}\n"
+        )
+        ts = _analyze_with_tree_sitter(src)
+        assert ts["kernel_count"] == 0
+        assert ts["has_shared_memory"] is False
+        assert ts["has_warp_primitives"] is False
+        assert ts["function_names"] == ["real_host_fn"]
+
+        res = analyze_cuda(src, "comments_only.cu")
+        assert res.kernel_count == 0
+        assert res.has_shared_memory is False
+        assert res.has_warp_primitives is False
+
+    def test_regex_fallback_with_utf8_and_comments(self, monkeypatch):
+        """Regex fallback mode must also detect __ballot_sync and ignore comments/strings."""
+        import crossfire.analyzers.cuda_analyzer as ca
+
+        monkeypatch.setattr(ca, "_analyze_with_tree_sitter", lambda _src: {})
+        fake_src = '// __global__ void fake() {}\nconst char* s = "__global__ void s() {}";\n'
+        assert analyze_cuda(fake_src).kernel_count == 0
+
+        ballot_src = "void k() { uint64_t m = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, 1); }\n"
+        assert analyze_cuda(ballot_src).has_warp_primitives is True
 
 
 if __name__ == "__main__":

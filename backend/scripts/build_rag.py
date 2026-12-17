@@ -21,20 +21,16 @@ Requirements:
 from __future__ import annotations
 
 import argparse
-import json
-import re
 import sys
 from pathlib import Path
-from typing import List
 
 from loguru import logger
 
-# Add backend to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+# Add src to path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
 
-from app.config import settings
-from app.rag.retriever import RAGRetriever
-
+from crossfire.config import settings
+from crossfire.rag.retriever import RAGRetriever
 
 # ============================================================
 # Curated ROCm API reference chunks
@@ -172,26 +168,38 @@ Equivalent to: `cudaEvent*` family""",
     },
     {
         "id": "hip_warp_shuffle",
-        "text": """# Warp Shuffle Primitives (HIP)
+        "text": """# Warp Shuffle & Ballot Primitives (Wave64-Safe HIP for MI300X / CDNA)
 
-HIP supports the same warp shuffle syntax as CUDA:
-- `__shfl_sync(mask, val, srcLane)`
-- `__shfl_up_sync(mask, val, delta)`
-- `__shfl_down_sync(mask, val, delta)`
-- `__shfl_xor_sync(mask, val, laneMask)`
-- `__any_sync(mask, pred)`
-- `__all_sync(mask, pred)`
-- `__ballot_sync(mask, pred)`
+AMD Instinct GPUs (CDNA / MI300X) execute **Wave64 (`warpSize == 64`)**, NOT NVIDIA's 32-thread warp!
+Never leave CUDA Wave32 assumptions (`offset = 16`, `WARP_SIZE 32`, `0xFFFFFFFF`, or `uint32_t` masks) unchanged.
 
-These are NOT translated — they remain as-is when porting CUDA to HIP.
+## Rules for Wave64-Safe HIP
+1. Use `warpSize` instead of hardcoded `32` or `16`:
+   - Reduction loop: `for (int offset = warpSize / 2; offset > 0; offset /= 2)`
+   - Lane/warp indices: `int lane = tid % warpSize; int warp = tid / warpSize;`
+2. Use 64-bit masks (`uint64_t`) for `__ballot_sync` and all `*_sync` lane masks:
+   - Full-wave mask: `0xFFFFFFFFFFFFFFFFULL` or `~0ULL` (NOT `0xFFFFFFFF`, which omits lanes 32–63)
+   - Ballot return type: `uint64_t mask = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, pred);` (NOT `unsigned int`)
+3. Supported primitives:
+   - `__shfl_sync(mask, val, srcLane)`
+   - `__shfl_up_sync(mask, val, delta)`
+   - `__shfl_down_sync(mask, val, delta)`
+   - `__shfl_xor_sync(mask, val, laneMask)`
+   - `__any_sync(mask, pred)`
+   - `__all_sync(mask, pred)`
+   - `__ballot_sync(mask, pred)` (returns `uint64_t` on Wave64)
 
-## Example
+## Wave64-Safe Example
 ```c
 __device__ float warp_reduce(float val) {
-    for (int offset = 16; offset > 0; offset /= 2) {
-        val += __shfl_down_sync(0xFFFFFFFF, val, offset);
+    for (int offset = warpSize / 2; offset > 0; offset /= 2) {
+        val += __shfl_down_sync(0xFFFFFFFFFFFFFFFFULL, val, offset);
     }
     return val;
+}
+
+__device__ uint64_t active_ballot(int pred) {
+    return __ballot_sync(~0ULL, pred);
 }
 ```""",
         "metadata": {"source": "rocm_docs", "category": "hip_runtime", "api": "warp_shuffle"},
@@ -343,11 +351,13 @@ hipMalloc(&workspace, workspace_size);
 
 3. Find best algorithm:
 ```c
-miopenConvFwdAlgorithm_t algo;
+int returned_count = 0;
+miopenConvAlgoPerf_t perf_results;
 miopenFindConvolutionForwardAlgorithm(handle,
     input_desc, d_input, filter_desc, d_filter,
     conv_desc, output_desc, d_output,
-    1, &returned_count, &algo, &workspace_size, workspace, false);
+    1, &returned_count, &perf_results, workspace, workspace_size, false);
+miopenConvFwdAlgorithm_t algo = perf_results.fwd_algo;
 ```
 
 4. Run convolution:
@@ -481,18 +491,19 @@ def build_rag_corpus(output_dir: str | None = None):
     logger.info("=" * 60)
     logger.info(f"Output: {output}")
 
-    retriever = RAGRetriever()
+    retriever = RAGRetriever(persist_dir=output)
 
     # Get current count
     initial_count = retriever.count()
     logger.info(f"Current corpus size: {initial_count} chunks")
 
-    # Add curated chunks
+    # Add curated chunks with stable chunk["id"]s to avoid duplicates
+    ids = [chunk["id"] for chunk in CURATED_CHUNKS]
     documents = [chunk["text"] for chunk in CURATED_CHUNKS]
     metadatas = [chunk["metadata"] for chunk in CURATED_CHUNKS]
 
     logger.info(f"Adding {len(documents)} curated chunks...")
-    retriever.add_documents(documents, metadatas=metadatas)
+    retriever.add_documents(documents, metadatas=metadatas, ids=ids)
 
     final_count = retriever.count()
     logger.info(f"Final corpus size: {final_count} chunks (added {final_count - initial_count})")

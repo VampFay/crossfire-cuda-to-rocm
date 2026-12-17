@@ -12,19 +12,26 @@ If you discover a security issue in Crossfire, please report it privately using 
 
 You can expect an initial acknowledgment within 72 hours and coordinated disclosure once a fix is verified.
 
-## Security Model & Sandboxed GPU Compilation Boundaries
+## Security Model & Implemented Controls
 
-Crossfire compiles and executes untrusted translated CUDA/HIP source code on AMD GPUs. Its execution architecture enforces the following boundaries:
+Crossfire compiles and executes untrusted translated CUDA/HIP source code. Every control documented below corresponds directly to the implementation in this repository:
 
-- **Isolated Compilation & Execution (`SandboxClient`)**:
-  - **Docker Sandbox Mode**: Compilation (`hipcc`) and execution run inside a dedicated container (`crossfire-sandbox`) with constrained memory (`sandbox_memory_gb`) and execution timeouts (`sandbox_timeout`).
-  - **Direct Container Mode**: Intended only when the API server itself runs inside an isolated ROCm container; direct `hipcc` execution writes sources to UUID-prefixed temporary files under `/tmp` and cleans up binaries after execution.
-- **Filename & Path Sanitization**:
-  - Input filenames are strictly validated against `^[A-Za-z0-9_.-]+$` and checked against path traversal sequences (`..`, `/`, `\`) before constructing file paths or invoking subprocesses.
-  - Subprocesses are invoked via argument arrays (`create_subprocess_exec` / `subprocess.run`) rather than unvalidated user shell strings.
-- **Repository Cloning Limits**:
-  - Multi-file repository ingestion validates GitHub URLs (`owner/repo`), performs shallow clones (`--depth 1`) into isolated temporary directories, skips hidden/build directories, and enforces per-file size limits (100 KB).
-- **API Access & Abuse Controls**:
-  - Optional HTTP Basic Auth (`DEMO_BASIC_AUTH_USER` / `DEMO_BASIC_AUTH_PASS`) using constant-time credential comparison (`secrets.compare_digest`).
-  - Per-IP token-bucket rate limiting (`RateLimitMiddleware`) to protect GPU compilation and LLM inference endpoints from abuse.
-  - Strict CORS origin allowlists (`CORS_ORIGINS`) and secrets loaded solely via environment variables / `.env` (never committed).
+- **Ephemeral Container Sandbox (`backend/app/sandbox/compiler.py`, `Dockerfile`, `docker-compose.yml`)**:
+  - **Ephemeral `docker run --rm` Execution**: `SandboxClient.compile()` and `SandboxClient.run()` launch isolated single-job containers with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=64`, `--memory={SANDBOX_MEMORY_GB}g`, `--user 65534:65534`, and `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m`. Only the job's temporary directory (`crossfire_job_*`, optionally aligned via `SANDBOX_HOST_WORKDIR` for Docker-out-of-Docker) and explicit read-only `-I` header directories are bind-mounted—never `/app/.env` or the host filesystem.
+  - **Docker Compose Hardening**: The `crossfire` container image runs as non-root `USER crossfire` (`10001:10001`), and the `sandbox` service drops all capabilities (`cap_drop: [ALL]`), enforces `read_only: true`, `pids_limit: 64`, hard memory `limits`, and attaches only to an internal Docker network (`sandbox-net`, `internal: true`).
+  - **Direct Execution Gate**: `compile_direct()` and `run_direct()` are disabled by default and strictly require `ALLOW_UNSAFE_LOCAL_EXEC=true`.
+  - **Process-Group Timeout Termination**: Async subprocesses (`compiler.py`, `gpu_metrics.py`, `hipify_adapter.py`, `profiler.py`, `repo_cloner.py`) are spawned with `start_new_session=True` and terminated with `os.killpg(proc.pid, signal.SIGKILL)` on timeout, with temporary files/directories cleaned up in `finally` blocks.
+- **Filename, Path & Subprocess Sanitization**:
+  - Input filenames are validated against `^[A-Za-z0-9_.-]+$` and checked against `..`, `/`, and `\` in `TranslateRequest`, `SandboxClient._sanitize_filename()`, and `/api/stream/translate`.
+  - Subprocesses use explicit argument arrays (`create_subprocess_exec` / `subprocess.run`) with no `bash -c` or user-controlled shell interpolation.
+- **Repository Cloning Limits (`backend/app/utils/repo_cloner.py`, `backend/app/routers/translate.py`)**:
+  - GitHub `owner` and `repo` segments are validated against `^[A-Za-z0-9_.-]+$` (rejecting `.` and `..`).
+  - `git clone` runs shallowly (`--depth 1`) with `-c core.symlinks=false --` into an isolated `crossfire_repo_*` temporary directory that is deleted in `try/finally` by `/api/translate-repo`.
+  - `find_cuda_files()` rejects `..` or absolute paths in `file_pattern`, skips symlinks (`is_symlink()`), verifies `resolved.is_relative_to(repo_root)`, skips hidden/build directories, and enforces a 100 KB per-file size limit.
+- **Numerical Diff Integrity (`backend/app/sandbox/compiler.py`)**:
+  - `SandboxClient.diff()` rejects `bool`, `NaN`, `Inf`, and `-Inf` values as immediate mismatches and treats empty baselines or zero numeric comparisons as failures.
+- **API, WebSocket & UI Controls (`backend/app/middleware/`, `main.py`, `ws/handler.py`, `ui/index.html`)**:
+  - **Middleware Ordering (Starlette LIFO)**: `RateLimitMiddleware` runs outside `BasicAuthMiddleware`, while `RequestSizeLimitMiddleware` (1 MiB body limit) runs inside `BasicAuthMiddleware`.
+  - **Authentication**: Optional HTTP Basic Auth (`DEMO_BASIC_AUTH_USER` / `DEMO_BASIC_AUTH_PASS`) uses `secrets.compare_digest`, strict base64 decoding (`validate=True`), strips CR/LF/control characters before logging usernames, and is enforced on both HTTP routes (except `/health`) and `/ws/jobs/{job_id}` WebSocket handshakes.
+  - **Rate Limiting**: `RateLimitMiddleware` ignores `X-Forwarded-For` unless `TRUST_PROXY_HEADERS=true` and bounds bucket memory with an `OrderedDict` (max 10,000 entries + TTL pruning).
+  - **Error Handling & XSS**: Unhandled HTTP 500 responses return generic error JSON without internal exception strings or types, and the Web UI escapes untrusted strings or assigns them via `textContent` / `createTextNode`.

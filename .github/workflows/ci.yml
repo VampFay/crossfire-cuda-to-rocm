@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install ruff
-      - run: ruff check backend/app/ backend/tests/
+      - run: ruff check .
 
   test:
     name: Test
@@ -32,12 +32,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install backend test dependencies
-        run: |
-          pip install --no-cache-dir \
-            pytest pytest-asyncio fastapi uvicorn pydantic pydantic-settings \
-            langgraph langgraph-checkpoint-sqlite openai tenacity \
-            tree-sitter tree-sitter-cpp tree-sitter-python \
-            pygments numpy httpx python-dotenv loguru
+      - name: Install package and dev dependencies
+        run: pip install --no-cache-dir -e ".[dev]"
       - name: Run pytest
-        run: cd backend && python -m pytest tests/ -v
+        run: python -m pytest backend/tests/ -v
+
+  wheel:
+    name: Wheel Build & CLI Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build wheel and sdist
+        run: |
+          pip install --no-cache-dir build twine
+          python -m build
+          twine check dist/*
+      - name: Install wheel in fresh venv and run crossfire audit
+        run: |
+          python -m venv /tmp/wheel-test-venv
+          /tmp/wheel-test-venv/bin/pip install --no-cache-dir dist/*.whl
+          /tmp/wheel-test-venv/bin/crossfire --version
+          /tmp/wheel-test-venv/bin/crossfire audit "${GITHUB_WORKSPACE}/samples/cuda/" --format sarif --fail-on none > /tmp/crossfire.sarif
+          python -c "import json; d = json.load(open('/tmp/crossfire.sarif')); assert d['version'] == '2.1.0' and len(d['runs'][0]['results']) >= 4"

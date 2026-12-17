@@ -2,7 +2,7 @@
 // Difficulty: 0.70 (hard) — real-world pattern
 
 // Note: This file cannot be compiled standalone (requires PyTorch headers).
-// For the hackathon demo, the agent should produce a translated .hip file
+// The agent should produce a translated .hip file
 // that compiles with PyTorch ROCm build.
 
 #include <torch/extension.h>

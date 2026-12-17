@@ -2,8 +2,16 @@
 Tests for the agent routing logic.
 """
 import pytest
-from app.agents.routing import ModelRouter
-from app.schemas import AnalysisResult, ModelChoice, TranslationPattern
+
+from crossfire.agents.routing import ModelRouter
+from crossfire.config import settings
+from crossfire.models import (
+    AnthropicClient,
+    FireworksClient,
+    OpenAICompatClient,
+    VLLMClient,
+)
+from crossfire.schemas import AnalysisResult, ModelChoice, TranslationPattern
 
 
 def make_analysis(
@@ -82,7 +90,7 @@ class TestModelRouter:
 
     def test_threshold_boundary(self):
         """At exactly threshold, goes REMOTE."""
-        from app.config import settings
+        from crossfire.config import settings
         analysis = make_analysis(difficulty=settings.agent_routing_threshold)
         router = ModelRouter()
         choice = router.route(analysis)
@@ -90,11 +98,71 @@ class TestModelRouter:
 
     def test_just_below_threshold(self):
         """Just below threshold, goes LOCAL."""
-        from app.config import settings
         analysis = make_analysis(difficulty=settings.agent_routing_threshold - 0.01)
         router = ModelRouter()
         choice = router.route(analysis)
         assert choice == ModelChoice.LOCAL
+
+    def test_backward_compatible_get_model_default_clients(self, monkeypatch):
+        """Default auto mode routes LOCAL->VLLMClient and REMOTE->FireworksClient."""
+        monkeypatch.setattr(settings, "crossfire_provider", "auto")
+        monkeypatch.setattr(settings, "crossfire_escalation_provider", "")
+        monkeypatch.setattr(settings, "anthropic_api_key", "")
+        monkeypatch.setattr(settings, "fireworks_api_key", "fw-test")
+
+        router = ModelRouter()
+        assert isinstance(router.get_model(ModelChoice.LOCAL), VLLMClient)
+        assert isinstance(router.get_model(ModelChoice.REMOTE), FireworksClient)
+
+    def test_crossfire_provider_anthropic_routes_remote(self, monkeypatch):
+        """CROSSFIRE_PROVIDER=anthropic routes directly to AnthropicClient."""
+        monkeypatch.setattr(settings, "crossfire_provider", "anthropic")
+        monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test")
+
+        router = ModelRouter()
+        choice = router.route(make_analysis(difficulty=0.1))
+        assert choice == ModelChoice.REMOTE
+        client = router.get_model(choice)
+        assert isinstance(client, AnthropicClient)
+
+    def test_crossfire_provider_anthropic_without_key_falls_back_local(self, monkeypatch):
+        """If no remote provider is configured, never route to REMOTE."""
+        monkeypatch.setattr(settings, "crossfire_provider", "anthropic")
+        monkeypatch.setattr(settings, "crossfire_escalation_provider", "")
+        monkeypatch.setattr(settings, "anthropic_api_key", "")
+        monkeypatch.setattr(settings, "fireworks_api_key", "")
+        monkeypatch.setattr(settings, "openai_api_key", "")
+        monkeypatch.setattr(settings, "gemini_api_key", "")
+        monkeypatch.setattr(settings, "openrouter_api_key", "")
+
+        router = ModelRouter()
+        assert router.route(make_analysis(difficulty=0.9), force_remote=True) == ModelChoice.LOCAL
+
+    @pytest.mark.parametrize("local_provider", ["ollama", "vllm"])
+    def test_escalation_from_local_to_anthropic(self, monkeypatch, local_provider):
+        """Retry/oscillation escalation promotes ollama/vllm -> anthropic via CROSSFIRE_ESCALATION_PROVIDER."""
+        monkeypatch.setattr(settings, "crossfire_provider", local_provider)
+        monkeypatch.setattr(settings, "crossfire_escalation_provider", "anthropic")
+        monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test")
+
+        router = ModelRouter()
+        easy = make_analysis(difficulty=0.1)
+
+        initial_choice = router.route(easy)
+        assert initial_choice == ModelChoice.LOCAL
+        local_client = router.get_model(initial_choice)
+        if local_provider == "ollama":
+            assert isinstance(local_client, OpenAICompatClient)
+            assert local_client.provider == "ollama"
+        else:
+            assert isinstance(local_client, VLLMClient)
+
+        escalated_choice = router.route(easy, escalated=True)
+        assert escalated_choice == ModelChoice.REMOTE
+        remote_client = router.get_model(escalated_choice, escalated=True)
+        assert isinstance(remote_client, AnthropicClient)
+        # Even without explicit escalated=True kwarg (as in nodes.py), REMOTE picks escalation provider
+        assert isinstance(router.get_model(ModelChoice.REMOTE), AnthropicClient)
 
 
 if __name__ == "__main__":
