@@ -7,8 +7,8 @@ ROCm API details — it reads them from context.
 
 Auto-initialization: If ChromaDB is empty, the retriever auto-populates it
 from the curated chunks in scripts/build_rag.py on first use. This means
-the RAG works out-of-the-box without requiring the team to run build_rag.py
-manually before the hackathon.
+the RAG works out-of-the-box without requiring build_rag.py to be run
+manually beforehand.
 """
 from __future__ import annotations
 

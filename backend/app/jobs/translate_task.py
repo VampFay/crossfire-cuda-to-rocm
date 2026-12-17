@@ -64,8 +64,3 @@ def translate_task(
         )
         get_job_store().set(job_id, result)
         return job_id
-
-
-def health_check_task() -> dict:
-    """Simple health check task for RQ worker."""
-    return {"status": "ok", "worker": "crossfire"}

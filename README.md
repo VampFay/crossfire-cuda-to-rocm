@@ -10,10 +10,7 @@
 
 Crossfire translates CUDA source files to AMD ROCm and validates the result by compiling and running them on MI300X. It uses AMD's `hipify-clang` for the initial syntax conversion, then uses a Gemma 4 12B model to fix anything hipify can't handle. Each translation is compiled with `hipcc`, run with sample inputs, and checked against expected outputs.
 
-Built for the AMD Developer Hackathon: ACT II.
-
-- [Demo Video](demo/crossfire_demo.mp4)
-- [Pitch Deck](docs/pitch_deck.pdf)
+- [Demo Video](https://github.com/VampFay/crossfire-cuda-to-rocm/releases)
 
 ---
 
@@ -124,7 +121,7 @@ cd backend && python -m pytest tests/ -v
 
 ## Limitations
 
-- **No fine-tuning.** We use Gemma 4 12B with prompt engineering. A training pipeline exists but hasn't been run (needs 1000+ training pairs, we have ~23).
+- **Prompt-engineered inference.** Uses Gemma 4 12B with curated ROCm RAG context and prompt engineering rather than custom fine-tuned weights.
 - **Analytical baselines.** Outputs are checked against hand-coded expected values, not against actual NVIDIA GPU runs.
 - **cuDNN and Triton.** Best-effort support; manual review recommended.
 - **Multi-file repos.** Supported but each file is translated independently — no cross-file dependency resolution yet.

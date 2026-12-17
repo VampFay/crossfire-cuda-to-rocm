@@ -8,7 +8,7 @@ FROM rocm/pytorch:rocm7.2.3_ubuntu24.04_py3.11_pytorch_3.0
 
 LABEL org.opencontainers.image.title="Crossfire"
 LABEL org.opencontainers.image.description="Autonomous CUDA-to-ROCm Translation Agent"
-LABEL org.opencontainers.image.source="https://github.com/VampFay/CROSSFIRE_AMD-DEV-HACKATHON-ACT_2"
+LABEL org.opencontainers.image.source="https://github.com/VampFay/crossfire-cuda-to-rocm"
 LABEL org.opencontainers.image.licenses="MIT"
 
 # ---- System dependencies ----

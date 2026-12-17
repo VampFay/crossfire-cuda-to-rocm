@@ -88,12 +88,6 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Error closing model clients: {e}")
 
     try:
-        from app.agents.checkpointer import close_checkpointer
-        await close_checkpointer()
-    except (ImportError, RuntimeError) as e:
-        logger.debug(f"Checkpointer shutdown skipped: {e}")
-
-    try:
         from app.jobs.store import get_job_store
         store = get_job_store()
         if store._use_redis and store._redis is not None:
@@ -119,7 +113,7 @@ app = FastAPI(
 **Crossfire** — Autonomous CUDA-to-ROCm Translation Agent
 
 Takes a CUDA codebase, produces a validated, compiled, and benchmarked ROCm
-equivalent running on AMD MI300X GPUs. Built for AMD Developer Hackathon: ACT II.
+equivalent running on AMD MI300X GPUs.
     """,
     version=__version__,
     lifespan=lifespan,

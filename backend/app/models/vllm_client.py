@@ -1,7 +1,7 @@
 """
 vLLM client — for local model calls (Gemma 4 12B via vLLM).
 
-Served via vLLM on AMD MI300X. Local tokens are FREE per hackathon rules.
+Served via vLLM on AMD MI300X.
 
 
   1. ALLOW_STUB_FALLBACK defaults to FALSE. A regex swap is NOT a translation.

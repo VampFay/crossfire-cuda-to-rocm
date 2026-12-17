@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install ruff
-      - run: ruff check backend/app/ backend/tests/
+      - run: ruff check .
 
   test:
     name: Test
@@ -33,11 +33,6 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install backend test dependencies
-        run: |
-          pip install --no-cache-dir \
-            pytest pytest-asyncio fastapi uvicorn pydantic pydantic-settings \
-            langgraph langgraph-checkpoint-sqlite openai tenacity \
-            tree-sitter tree-sitter-cpp tree-sitter-python \
-            pygments numpy httpx python-dotenv loguru
+        run: pip install --no-cache-dir -e ".[dev]"
       - name: Run pytest
-        run: cd backend && python -m pytest tests/ -v
+        run: PYTHONPATH=backend python -m pytest backend/tests/ -v
