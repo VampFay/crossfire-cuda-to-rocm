@@ -26,7 +26,7 @@ from tenacity import (
 )
 
 from app.config import settings
-from app.models.base import BaseModelClient
+from app.models.base import BaseModelClient, ModelResponse
 
 # ============================================================
 # Prompt loading
@@ -83,7 +83,7 @@ class FireworksClient(BaseModelClient):
         cuda_source: str,
         rag_context: str = "",
         error_feedback: str | None = None,
-    ) -> str:
+    ) -> ModelResponse:
         """Translate CUDA source via Fireworks AI API.
 
         Raises:
@@ -129,11 +129,12 @@ class FireworksClient(BaseModelClient):
             max_tokens=settings.fireworks_max_tokens,
         )
 
-        # Update counters (guard against None usage)
+        tokens_used = 0
+        cost_usd = 0.0
         if response.usage is not None:
-            self.tokens_used += response.usage.total_tokens or 0
+            tokens_used = response.usage.total_tokens or 0
             pricing = self.PRICING.get(self.model, self.PRICING["default"])
-            self.cost_usd += (
+            cost_usd = (
                 (response.usage.prompt_tokens or 0) * pricing["input"] / 1_000_000
                 + (response.usage.completion_tokens or 0) * pricing["output"] / 1_000_000
             )
@@ -141,13 +142,25 @@ class FireworksClient(BaseModelClient):
         # Guard against empty choices (rare but possible on content-filter responses)
         if not response.choices:
             logger.warning("Fireworks returned no choices (possible content filter)")
-            return ""
+            return ModelResponse(
+                code="",
+                tokens_used=tokens_used,
+                cost_usd=cost_usd,
+                used_stub=False,
+                model_name=self.model,
+            )
 
         content = response.choices[0].message.content or ""
         translated = self._extract_code(content)
 
-        logger.debug(f"Fireworks response: {len(translated)} chars, {self.tokens_used} tokens total, ${self.cost_usd:.4f}")
-        return translated
+        logger.debug(f"Fireworks response: {len(translated)} chars, {tokens_used} tokens, ${cost_usd:.4f}")
+        return ModelResponse(
+            code=translated,
+            tokens_used=tokens_used,
+            cost_usd=cost_usd,
+            used_stub=False,
+            model_name=self.model,
+        )
 
     def _extract_code(self, content: str) -> str:
         """Extract code from markdown code blocks in the response."""
@@ -181,8 +194,8 @@ async def _smoke_test():
 }""",
     )
     print("Translation:")
-    print(result)
-    print(f"\nTokens: {client.tokens_used}, Cost: ${client.cost_usd:.4f}")
+    print(result.code)
+    print(f"\nTokens: {result.tokens_used}, Cost: ${result.cost_usd:.4f}")
 
 
 if __name__ == "__main__":

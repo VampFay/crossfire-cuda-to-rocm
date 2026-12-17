@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from loguru import logger
 
 from app.jobs.store import get_job_store
-from app.schemas import JobStatusResponse, TranslationResult
+from app.schemas import JobStatsResponse, JobStatusResponse, TranslationResult
 
 router = APIRouter()
 
@@ -19,25 +19,26 @@ router = APIRouter()
 # Static routes — MUST come before /jobs/{job_id}
 # ============================================================
 
-@router.get("/jobs/stats")
-async def job_stats() -> dict:
+@router.get("/jobs/stats", response_model=JobStatsResponse)
+async def job_stats() -> JobStatsResponse:
     """Get job store statistics."""
     store = get_job_store()
     jobs = store.list(limit=1000)
 
-    status_counts = {}
-    verification_counts = {}
+    status_counts: dict[str, int] = {}
+    verification_counts: dict[str, int] = {}
     for j in jobs:
-        status_counts[j.status] = status_counts.get(j.status, 0) + 1
+        status_key = j.status.value if hasattr(j.status, "value") else str(j.status)
+        status_counts[status_key] = status_counts.get(status_key, 0) + 1
         vl = j.verification_level.value if hasattr(j.verification_level, "value") else str(j.verification_level)
         verification_counts[vl] = verification_counts.get(vl, 0) + 1
 
-    return {
-        "total_jobs": store.count(),
-        "by_status": status_counts,
-        "by_verification_level": verification_counts,
-        "storage": "redis" if store._use_redis else "memory",
-    }
+    return JobStatsResponse(
+        total_jobs=store.count(),
+        by_status=status_counts,
+        by_verification_level=verification_counts,
+        storage="redis" if store._use_redis else "memory",
+    )
 
 
 @router.post("/jobs/clear")

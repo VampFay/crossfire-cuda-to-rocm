@@ -34,10 +34,14 @@ class AgentState(RequiredAgentState, total=False):
     rag_context: str
 
     # Translation
+    hipified_code: str | None
     translated_code: str | None
     iteration: int
     model_used: ModelChoice
     error_feedback: str | None
+    compiler_diagnostics: list[dict[str, Any]]
+    attempt_hashes: list[str]
+    escalated: bool
 
     # Per-iteration metrics (consumed by diff_node)
     last_iter_tokens: int
@@ -83,10 +87,14 @@ def initial_state(
         max_iterations=max_iterations,
         # Optional — explicitly set safe defaults
         force_remote=force_remote,
+        hipified_code=None,
         translated_code=None,
         iteration=0,
         model_used=ModelChoice.LOCAL,
         error_feedback=None,
+        compiler_diagnostics=[],
+        attempt_hashes=[],
+        escalated=False,
         compile_result=None,
         run_result=None,
         diff_result=None,
