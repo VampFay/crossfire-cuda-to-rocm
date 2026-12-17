@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     sandbox_container: str = "crossfire-sandbox"
     sandbox_timeout: int = 60
     sandbox_memory_gb: int = 8
+    sandbox_workdir: str = ""
+    sandbox_host_workdir: str = ""
+    hip_platform: str = "amd"  # "amd" or "nvidia" (optional pre-validation)
 
     # ---- Agent ----
     agent_max_iterations: int = 5

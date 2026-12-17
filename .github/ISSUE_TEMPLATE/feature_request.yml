@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest a new Wave64 audit rule, LLM provider, or porting capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or CUDA-to-ROCm gap
+      description: What CUDA pattern, build-system construct, or workflow is currently missing?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should Crossfire detect, translate, or verify this?
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Example CUDA and expected HIP output
+      render: cpp
+    validations:
+      required: false

@@ -336,6 +336,20 @@ class SandboxClient:
     # Ephemeral container command builder & process helper
     # ============================================================
 
+    def _resolve_host_job_dir(self, job_dir: str) -> str:
+        """Map container job_dir to host path when SANDBOX_HOST_WORKDIR is set."""
+        host_root = (settings.sandbox_host_workdir or "").strip()
+        if not host_root:
+            return job_dir
+        return os.path.join(host_root, os.path.basename(job_dir))
+
+    def _create_job_dir(self) -> str:
+        """Create an isolated temporary job directory."""
+        work_root = (settings.sandbox_workdir or "").strip() or None
+        if work_root:
+            os.makedirs(work_root, exist_ok=True)
+        return tempfile.mkdtemp(prefix="crossfire_job_", dir=work_root)
+
     def _build_docker_run_cmd(
         self,
         job_dir: str,
@@ -343,9 +357,11 @@ class SandboxClient:
         *,
         interactive: bool = False,
         read_only_work: bool = False,
+        extra_ro_mounts: list[tuple[str, str]] | None = None,
     ) -> list[str]:
         """Build a hardened ephemeral `docker run` command for a single job directory."""
         work_mode = "ro" if read_only_work else "rw"
+        host_job_dir = self._resolve_host_job_dir(job_dir)
         cmd: list[str] = ["docker", "run", "--rm"]
         if interactive:
             cmd.append("-i")
@@ -365,8 +381,10 @@ class SandboxClient:
             cmd.append("--device=/dev/dri")
         if os.path.exists("/dev/kfd") or os.path.exists("/dev/dri"):
             cmd.append("--group-add=video")
+        for host_src, container_dst in (extra_ro_mounts or []):
+            cmd.extend(["-v", f"{host_src}:{container_dst}:ro"])
         cmd.extend([
-            "-v", f"{job_dir}:/work:{work_mode}",
+            "-v", f"{host_job_dir}:/work:{work_mode}",
             "-w", "/work",
             self.image,
             *inner_cmd,
@@ -397,6 +415,8 @@ class SandboxClient:
         self,
         hip_source: str,
         filename: str = "translated.hip",
+        include_dirs: list[str] | None = None,
+        hip_platform: str | None = None,
     ) -> CompileResult:
         """Compile HIP source inside an isolated ephemeral Docker container."""
         filename = _sanitize_filename(filename)
@@ -410,7 +430,7 @@ class SandboxClient:
             return CompileResult(success=False, errors=msg)
 
         job_id = uuid.uuid4().hex[:8]
-        job_dir = tempfile.mkdtemp(prefix="crossfire_job_")
+        job_dir = self._create_job_dir()
         src_path = os.path.join(job_dir, filename)
         bin_name = f"{job_id}_out"
         bin_path = os.path.join(job_dir, bin_name)
@@ -422,18 +442,43 @@ class SandboxClient:
             await asyncio.to_thread(Path(src_path).write_text, hip_source)
             os.chmod(src_path, 0o644)
 
-            arch_flag = f"--offload-arch={settings.pytorch_rocm_arch}"
+            platform = (hip_platform or settings.hip_platform or "amd").strip().lower()
             linker_flags = _detect_linker_flags(hip_source)
-            compiler_flags = ["-O2", arch_flag, *linker_flags]
-            inner_cmd = [
-                "hipcc",
-                f"/work/{filename}",
-                "-o",
-                f"/work/{bin_name}",
-                *compiler_flags,
-            ]
+            extra_ro_mounts: list[tuple[str, str]] = []
+            include_flags: list[str] = []
+            for idx, inc_dir in enumerate(include_dirs or []):
+                resolved = str(Path(inc_dir).resolve())
+                container_inc = f"/work_inc_{idx}"
+                extra_ro_mounts.append((self._resolve_host_job_dir(resolved), container_inc))
+                include_flags.extend(["-I", container_inc])
+
+            if platform == "nvidia":
+                compiler_flags = ["-O2", *include_flags, *linker_flags]
+                inner_cmd = [
+                    "env",
+                    "HIP_PLATFORM=nvidia",
+                    "hipcc",
+                    f"/work/{filename}",
+                    "-o",
+                    f"/work/{bin_name}",
+                    *compiler_flags,
+                ]
+            else:
+                arch_flag = f"--offload-arch={settings.pytorch_rocm_arch}"
+                compiler_flags = ["-O2", arch_flag, *include_flags, *linker_flags]
+                inner_cmd = [
+                    "hipcc",
+                    f"/work/{filename}",
+                    "-o",
+                    f"/work/{bin_name}",
+                    *compiler_flags,
+                ]
             compile_cmd = self._build_docker_run_cmd(
-                job_dir, inner_cmd, interactive=False, read_only_work=False
+                job_dir,
+                inner_cmd,
+                interactive=False,
+                read_only_work=False,
+                extra_ro_mounts=extra_ro_mounts,
             )
 
             proc = await asyncio.create_subprocess_exec(
@@ -569,6 +614,8 @@ class SandboxClient:
         self,
         hip_source: str,
         filename: str = "translated.hip",
+        include_dirs: list[str] | None = None,
+        hip_platform: str | None = None,
     ) -> CompileResult:
         """Compile directly using local hipcc. Requires ALLOW_UNSAFE_LOCAL_EXEC=true."""
         if not self._allow_unsafe_local_exec():
@@ -581,7 +628,7 @@ class SandboxClient:
 
         filename = _sanitize_filename(filename)
         job_id = uuid.uuid4().hex[:8]
-        job_dir = tempfile.mkdtemp(prefix="crossfire_job_")
+        job_dir = self._create_job_dir()
         src_path = os.path.join(job_dir, f"{job_id}_{filename}")
         bin_path = os.path.join(job_dir, f"{job_id}_out")
         compile_succeeded = False
@@ -591,9 +638,19 @@ class SandboxClient:
         try:
             await asyncio.to_thread(Path(src_path).write_text, hip_source)
 
-            arch_flag = f"--offload-arch={settings.pytorch_rocm_arch}"
+            platform = (hip_platform or settings.hip_platform or "amd").strip().lower()
             linker_flags = _detect_linker_flags(hip_source)
-            compiler_flags = ["-O2", arch_flag, *linker_flags, "-Wno-unused-result"]
+            include_flags: list[str] = []
+            for inc_dir in (include_dirs or []):
+                include_flags.extend(["-I", str(Path(inc_dir).resolve())])
+
+            if platform == "nvidia":
+                compiler_flags = ["-O2", *include_flags, *linker_flags, "-Wno-unused-result"]
+                exec_env = {**os.environ, "HIP_PLATFORM": "nvidia"}
+            else:
+                arch_flag = f"--offload-arch={settings.pytorch_rocm_arch}"
+                compiler_flags = ["-O2", arch_flag, *include_flags, *linker_flags, "-Wno-unused-result"]
+                exec_env = None
 
             try:
                 proc = await asyncio.create_subprocess_exec(
@@ -604,6 +661,7 @@ class SandboxClient:
                     *compiler_flags,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    env=exec_env,
                     start_new_session=True,
                 )
             except (FileNotFoundError, PermissionError) as e:

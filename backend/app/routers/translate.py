@@ -179,10 +179,28 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
                 "message": f"No CUDA files found matching pattern '{request.file_pattern}'",
             }
 
+        from app.migration.build_migrator import generate_build_patches
+        from app.migration.planner import plan_migration, resolve_dependency_dag
+
+        clone_path = Path(repo_data["clone_path"]) if repo_data.get("clone_path") else None
+        plan = plan_migration(clone_path) if clone_path and clone_path.exists() else None
+        dag = resolve_dependency_dag(clone_path) if clone_path and clone_path.exists() else []
+        build_result = (
+            generate_build_patches(clone_path) if clone_path and clone_path.exists() else None
+        )
+
+        # Map relative path -> DAG metadata (topological order + include_dirs)
+        dag_index = {entry["path"]: entry for entry in dag}
+        dag_rank = {entry["path"]: idx for idx, entry in enumerate(dag)}
+        ordered_files = sorted(
+            repo_data["files"],
+            key=lambda f: dag_rank.get(f.get("path", ""), len(dag)),
+        )
+
         store = get_job_store()
         job_ids = []
 
-        for file_info in repo_data["files"]:
+        for file_info in ordered_files:
             job_id = str(uuid.uuid4())
             job_ids.append(job_id)
 
@@ -192,8 +210,12 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
                     job_id=job_id,
                     status=JobStatus.QUEUED,
                     cuda_source=file_info["source"],
+                    migration_plan=plan,
                 ),
             )
+
+            file_dag = dag_index.get(file_info.get("path", ""), {})
+            include_dirs = file_dag.get("include_dirs", [])
 
             rq_ok = False
             try:
@@ -221,16 +243,22 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
                     job_id=job_id,
                     cuda_source=file_info["source"],
                     filename=file_info["filename"],
+                    include_dirs=include_dirs,
                 )
+                result.migration_plan = plan
                 await store.aset(job_id, result)
 
         return {
             "batch_id": batch_id,
             "repo": f"{owner}/{repo}",
             "file_pattern": request.file_pattern,
-            "status": "queued",
+            "status": "queued" if (plan is None or plan.supported) else "blocked",
             "file_count": repo_data["file_count"],
             "job_ids": job_ids,
+            "migration_plan": plan.model_dump(mode="json") if plan else None,
+            "dependency_order": [f.get("path", f["filename"]) for f in ordered_files],
+            "build_patches": build_result.combined_patch if build_result else "",
+            "build_notes": build_result.notes if build_result else [],
             "message": f"Queued {len(job_ids)} CUDA files for translation.",
         }
 

@@ -17,7 +17,7 @@ os.environ.setdefault("FIREWORKS_API_KEY", "test_key")
 
 from app.agents.graph import run_agent
 from app.main import app
-from app.schemas import JobStatus
+from app.schemas import CompileResult, JobStatus, RunResult, VerificationLevel
 from fastapi.testclient import TestClient
 
 # ============================================================
@@ -67,8 +67,8 @@ class TestAPIRoutes:
         assert response.status_code == 200
         data = response.json()
         assert "samples" in data
-        assert data["count"] == 20
-        assert len(data["samples"]) == 20
+        assert data["count"] == 23
+        assert len(data["samples"]) == 23
 
     def test_get_sample(self, client):
         """GET /api/samples/{filename} should return sample source."""
@@ -108,9 +108,16 @@ class TestAPIRoutes:
 class TestAgentLoop:
     """Test the full agent loop end-to-end (in stub mode)."""
 
+    @pytest.fixture(autouse=True)
+    def _isolated_memory(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        from app.memory.store import TranslationMemory
+
+        mem = TranslationMemory(db_path=tmp_path / "test_memory.db")
+        monkeypatch.setattr("app.memory.store.get_memory", lambda: mem)
+
     @pytest.mark.asyncio
     async def test_agent_returns_result(self, sample_cuda_source):
-        """Agent should return a TranslationResult for any input."""
+        """Agent should deterministically fail compile in stub sandbox and record translated HIP."""
         result = await asyncio.wait_for(
             run_agent(
                 job_id="integration-test-1",
@@ -122,8 +129,39 @@ class TestAgentLoop:
         )
         assert result is not None
         assert result.job_id == "integration-test-1"
-        assert result.status in (JobStatus.DONE, JobStatus.FAILED)
+        assert result.status == JobStatus.FAILED
+        assert result.verification_level == VerificationLevel.TRANSLATED
+        assert result.translated_code is not None
+        assert "hipMalloc" in result.translated_code
         assert result.cuda_source == sample_cuda_source
+
+    @pytest.mark.asyncio
+    async def test_agent_succeeds_with_mocked_sandbox(self, sample_cuda_source, monkeypatch):
+        """Agent should return DONE and TEST_VERIFIED when sandbox compile/run match baseline."""
+        from app.sandbox.compiler import SandboxClient
+
+        async def fake_compile(self, hip_source, filename="translated.hip", **kwargs):
+            return CompileResult(success=True, binary_path="/tmp/fake_vector_add_bin")
+
+        async def fake_run(self, binary_path, inputs, timeout=None):
+            return RunResult(success=True, outputs={"max_error": 0.0, "status": "pass"}, exit_code=0)
+
+        monkeypatch.setattr(SandboxClient, "compile", fake_compile)
+        monkeypatch.setattr(SandboxClient, "run", fake_run)
+
+        result = await asyncio.wait_for(
+            run_agent(
+                job_id="integration-test-ok",
+                cuda_source=sample_cuda_source,
+                filename="01_vector_add.cu",
+                max_iterations=1,
+            ),
+            timeout=120,
+        )
+        assert result.status == JobStatus.DONE
+        assert result.verification_level == VerificationLevel.TEST_VERIFIED
+        assert result.diff is not None
+        assert result.diff.success is True
 
     @pytest.mark.asyncio
     async def test_agent_records_analysis(self, sample_cuda_source):
@@ -143,7 +181,7 @@ class TestAgentLoop:
 
     @pytest.mark.asyncio
     async def test_agent_with_empty_source(self):
-        """Agent should handle empty source gracefully."""
+        """Agent should handle empty source deterministically with zero detected kernels."""
         result = await asyncio.wait_for(
             run_agent(
                 job_id="integration-test-3",
@@ -153,9 +191,10 @@ class TestAgentLoop:
             ),
             timeout=120,
         )
-        # Should not crash; may fail (no kernel to translate)
         assert result is not None
-        assert result.status in (JobStatus.DONE, JobStatus.FAILED)
+        assert result.analysis is not None
+        assert result.analysis.kernel_count == 0
+        assert result.status == JobStatus.FAILED
 
     @pytest.mark.asyncio
     async def test_agent_iteration_count_respected(self, sample_cuda_source):
