@@ -494,10 +494,20 @@ async def compile_node(
 
     translated_code = state.get("translated_code") or ""
     sandbox = SandboxClient()
-    result = await sandbox.compile(
-        translated_code,
-        filename=state["filename"].replace(".cu", ".hip"),
-    )
+    configurable = (config or {}).get("configurable") or {}
+    include_dirs = configurable.get("include_dirs") or []
+    hip_filename = state["filename"].replace(".cu", ".hip")
+    if include_dirs:
+        result = await sandbox.compile(
+            translated_code,
+            filename=hip_filename,
+            include_dirs=include_dirs,
+        )
+    else:
+        result = await sandbox.compile(
+            translated_code,
+            filename=hip_filename,
+        )
 
     logger.info(f"[{job_id}] Compile: success={result.success}")
 

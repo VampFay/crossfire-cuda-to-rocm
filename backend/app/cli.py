@@ -173,11 +173,102 @@ async def _port_no_sandbox(
     }
 
 
+def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
+    """Port a multi-file CUDA directory using dependency DAG + build migration."""
+    from app.migration.build_migrator import generate_build_patches
+    from app.migration.planner import plan_migration, resolve_dependency_dag
+
+    plan = plan_migration(source_dir)
+    dag = resolve_dependency_dag(source_dir)
+    build_res = generate_build_patches(source_dir)
+
+    out_root = Path(args.output) if args.output and args.output != "-" else source_dir
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    ported_files: list[dict[str, Any]] = []
+    all_ok = True
+
+    for unit in dag:
+        rel_path = Path(unit["path"])
+        cu_path = source_dir / rel_path
+        if not cu_path.is_file():
+            continue
+        cuda_source = cu_path.read_text(encoding="utf-8", errors="replace")
+        include_dirs = unit.get("include_dirs", [])
+
+        if args.no_sandbox:
+            try:
+                translated_code, meta = asyncio.run(
+                    _port_no_sandbox(cuda_source, cu_path.name, args.provider)
+                )
+                ok = bool(translated_code.strip())
+            except Exception as exc:  # noqa: BLE001
+                sys.stderr.write(f"Error porting {cu_path}: {exc}\n")
+                translated_code = ""
+                meta = {"error": str(exc)}
+                ok = False
+        else:
+            from app.agents.graph import run_agent
+
+            if args.provider != "auto":
+                os.environ["CROSSFIRE_PROVIDER"] = args.provider
+            job_id = f"cli-{uuid.uuid4().hex[:8]}"
+            result = asyncio.run(
+                run_agent(
+                    job_id=job_id,
+                    cuda_source=cuda_source,
+                    filename=cu_path.name,
+                    force_remote=args.provider not in ("auto", "vllm", "ollama"),
+                    max_iterations=args.max_iters,
+                    include_dirs=include_dirs,
+                )
+            )
+            translated_code = result.translated_code or ""
+            ok = result.status.value == "done"
+            meta = {
+                "job_id": result.job_id,
+                "status": result.status.value,
+                "verification_level": result.verification_level.value,
+            }
+
+        out_hip = out_root / rel_path.with_suffix(".hip")
+        if translated_code:
+            _write_output(translated_code, str(out_hip))
+
+        ported_files.append({
+            "source": unit["path"],
+            "output": str(out_hip),
+            "dependencies": unit.get("dependencies", []),
+            "include_dirs": include_dirs,
+            "success": ok,
+            **meta,
+        })
+        if not ok:
+            all_ok = False
+
+    patch_path = None
+    if build_res.combined_patch:
+        patch_path = str(out_root / "build_migration.patch")
+        _write_output(build_res.combined_patch, patch_path)
+
+    summary = {
+        "directory": str(source_dir),
+        "migration_plan": plan.model_dump(mode="json"),
+        "files": ported_files,
+        "build_patch_file": patch_path,
+        "build_notes": build_res.notes,
+    }
+    sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+    return 0 if all_ok else 1
+
+
 def _handle_port(args: argparse.Namespace) -> int:
-    """Execute ``crossfire port`` on a CUDA source file."""
+    """Execute ``crossfire port`` on a CUDA source file or directory."""
     source_path = Path(args.file)
+    if source_path.is_dir():
+        return _port_directory(source_path, args)
     if not source_path.is_file():
-        sys.stderr.write(f"Error: source file not found: {source_path}\n")
+        sys.stderr.write(f"Error: source path not found: {source_path}\n")
         return 2
 
     cuda_source = source_path.read_text(encoding="utf-8")
@@ -266,6 +357,7 @@ async def _run_verify(
     hip_path: Path,
     baseline_arg: str | None,
     arch: str,
+    hip_platform: str = "amd",
 ) -> tuple[dict[str, Any], bool]:
     """Compile, run, and optionally diff a HIP file in SandboxClient."""
     from app.config import settings
@@ -279,11 +371,14 @@ async def _run_verify(
 
     sandbox = SandboxClient()
     use_direct = not sandbox.is_available() and sandbox.is_direct_mode()
+    compile_kwargs: dict[str, Any] = {"filename": hip_path.name}
+    if hip_platform != "amd":
+        compile_kwargs["hip_platform"] = hip_platform
 
     compile_result = (
-        await sandbox.compile_direct(hip_source, filename=hip_path.name)
+        await sandbox.compile_direct(hip_source, **compile_kwargs)
         if use_direct
-        else await sandbox.compile(hip_source, filename=hip_path.name)
+        else await sandbox.compile(hip_source, **compile_kwargs)
     )
 
     run_result = None
@@ -344,7 +439,9 @@ def _handle_verify(args: argparse.Namespace) -> int:
         sys.stderr.write(f"Error: baseline file not found: {args.baseline}\n")
         return 2
 
-    payload, verified = asyncio.run(_run_verify(hip_path, args.baseline, args.arch))
+    payload, verified = asyncio.run(
+        _run_verify(hip_path, args.baseline, args.arch, args.hip_platform)
+    )
     sys.stdout.write(json.dumps(payload, indent=2) + "\n")
     return 0 if verified else 1
 
@@ -450,6 +547,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--arch",
         default="gfx942",
         help="Target AMD GPU architecture (default: gfx942)",
+    )
+    verify_parser.add_argument(
+        "--hip-platform",
+        choices=("amd", "nvidia"),
+        default="amd",
+        help="HIP_PLATFORM target for pre-validation (default: amd)",
     )
     verify_parser.set_defaults(handler=_handle_verify)
 

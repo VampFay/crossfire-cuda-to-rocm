@@ -212,11 +212,11 @@ class TestCudaAnalyzerEnhanced:
 class TestSampleRegression:
 
     def test_all_20_samples_analyze(self):
-        """All 20 CUDA samples should analyze without errors."""
+        """All 23 CUDA samples should analyze without errors."""
         from pathlib import Path
         samples_dir = Path(__file__).parent.parent.parent / "samples" / "cuda"
         sample_files = list(samples_dir.glob("*.cu"))
-        assert len(sample_files) == 20
+        assert len(sample_files) == 23
 
         for cu_file in sample_files:
             source = cu_file.read_text()

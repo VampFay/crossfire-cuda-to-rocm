@@ -1,0 +1,31 @@
+name: Bug Report
+description: Report a bug in the Wave64 auditor, CLI, LLM providers, or ROCm sandbox
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please include enough detail to reproduce it without needing your private environment.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps / minimal CUDA snippet
+      description: Command run (e.g., `crossfire audit ...`) or minimal `.cu` snippet.
+      render: bash
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, ROCm version (if any), and provider (`anthropic`, `vllm`, `ollama`, etc.).
+    validations:
+      required: false

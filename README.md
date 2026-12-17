@@ -2,75 +2,127 @@
 
 [![CI](https://github.com/VampFay/crossfire-cuda-to-rocm/actions/workflows/ci.yml/badge.svg)](https://github.com/VampFay/crossfire-cuda-to-rocm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![ROCm 7.2.3](https://img.shields.io/badge/ROCm-7.2.3-red.svg)](https://rocm.docs.amd.com/)
-[![AMD MI300X](https://img.shields.io/badge/Built%20on-AMD%20MI300X-red.svg)](https://www.amd.com/en/products/accelerators/instinct/mi300/mi300x.html)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![ROCm 7.2+](https://img.shields.io/badge/ROCm-7.2+-red.svg)](https://rocm.docs.amd.com/)
 
 ![Crossfire](assets/cover_image.png)
 
-Crossfire translates CUDA source files to AMD ROCm and validates the result by compiling and running them on MI300X. It uses AMD's `hipify-clang` for the initial syntax conversion, then uses a Gemma 4 12B model to fix anything hipify can't handle. Each translation is compiled with `hipcc`, run with sample inputs, and checked against expected outputs.
+Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 static auditor** (with SARIF 2.1.0 output and a GitHub Action), a **provider-agnostic LLM repair agent** (Anthropic Claude, Ollama, vLLM, Fireworks, OpenAI, Gemini), and an **ephemeral Docker ROCm compile-run-diff sandbox**.
 
 - [Demo Video](https://github.com/VampFay/crossfire-cuda-to-rocm/releases)
 
 ---
 
-## Quick Start
+## 10-Second Quick Start (Zero GPU / Zero API Keys)
+
+Audit any CUDA codebase on a laptop or CI runner for Wave64 traps, inline PTX, Tensor Core intrinsics, and library portability gaps:
 
 ```bash
-git clone https://github.com/VampFay/crossfire-cuda-to-rocm.git
-cd crossfire-cuda-to-rocm
-cp .env.example .env
-docker compose up -d
+pip install crossfire-rocm
+crossfire audit ./src --format terminal
 ```
 
-- Web UI: http://localhost:8000/ui/
-- API docs: http://localhost:8000/docs
-- Health: http://localhost:8000/health
-
-Without Docker:
+Emit SARIF 2.1.0 for GitHub Code Scanning or JSON for custom tooling:
 
 ```bash
-pip install -r requirements.txt
-cd backend && uvicorn app.main:app --reload --port 8000
+crossfire audit samples/cuda/ --format sarif --output crossfire.sarif
+crossfire audit samples/cuda/ --format json --fail-on error
 ```
 
 ---
 
-## How It Works
+## Wave64 & CUDA Portability Audit Rules
+
+| Rule ID | Severity | What It Catches |
+|---|---|---|
+| `CF-W64-001` | `error` | Hardcoded warp size `32` (`#define WARP_SIZE 32`, `tid & 31`, `tid % 32`, `tid >> 5`, `shared[tid / 32]`) |
+| `CF-W64-002` | `error` | 32-bit active mask `0xFFFFFFFF` in `__shfl_*_sync`, `__ballot_sync`, `__any_sync`, `__all_sync`, `__activemask` |
+| `CF-W64-003` | `error` | 32-bit `uint32_t` / `unsigned int` storing `__ballot_sync` or `__activemask` (truncates lanes 32–63 on Wave64) |
+| `CF-W64-004` | `error` | Warp-shuffle reduction loop starting at `offset = 16` instead of `warpSize / 2` |
+| `CF-ATTR-001` | `warning` | `__launch_bounds__(maxThreads, minBlocks)` second-argument semantic difference on HIP |
+| `CF-PTX-001` | `error` | Inline assembly (`asm` / `asm volatile` / `__asm__`) not portable to AMD GPUs |
+| `CF-WMMA-001` | `error` | NVIDIA Tensor Core `nvcuda::wmma` / `mma.h` / `mma.sync` requiring `rocWMMA` or MFMA |
+| `CF-CG-001` | `warning` | Sub-warp `cooperative_groups::tiled_partition<32>` or `<16>` assumptions |
+| `CF-LIB-001` | `warning` | `cuDNN` (`MIOpen`), `cublasLt`/TF32, `cuFFT`, `cuRAND`, `NCCL`, `cudaResourceDesc` (`hipResourceDesc`), and unsupported `nvcc` flags |
+
+---
+
+## GitHub Action (Zero GPU)
+
+Add automated PR annotations and SARIF uploads to any CUDA repository using [.github/actions/audit/action.yml](.github/actions/audit/action.yml):
+
+```yaml
+name: CUDA Portability Audit
+on: [pull_request]
+
+jobs:
+  crossfire-audit:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: VampFay/crossfire-cuda-to-rocm/.github/actions/audit@main
+        with:
+          path: "src/"
+          fail-on: "error"
+          sarif-file: "crossfire.sarif"
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: crossfire.sarif
+```
+
+---
+
+## Provider-Agnostic Translation & Multi-File Migration
+
+Crossfire pairs deterministic `hipify-clang` / `hipify-perl` passes with an iterative repair loop (`translate -> compile -> run -> numerical diff -> debug`) backed by `ProviderRegistry`:
+
+| Provider | Environment Variables | Notes |
+|---|---|---|
+| **Anthropic Claude** | `CROSSFIRE_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL=claude-sonnet-4-6` | Uses `cache_control: {"type": "ephemeral"}` prompt caching for system + RAG context |
+| **Ollama (Local)** | `CROSSFIRE_PROVIDER=ollama`, `OLLAMA_BASE_URL=http://localhost:11434/v1`, `OLLAMA_MODEL=qwen2.5-coder:14b` | Local OpenAI-compatible inference |
+| **vLLM (Local ROCm)** | `CROSSFIRE_PROVIDER=vllm`, `VLLM_URL=http://localhost:8001`, `VLLM_MODEL=unsloth/gemma-4-12b-it` | Merges system prompt into user message for Gemma models |
+| **Fireworks AI** | `CROSSFIRE_PROVIDER=fireworks`, `FIREWORKS_API_KEY`, `FIREWORKS_MODEL` | Remote OpenAI-compatible endpoint |
+| **OpenAI / Gemini / OpenRouter** | `CROSSFIRE_PROVIDER=openai\|gemini\|openrouter` + provider API key | Configurable via `config.py` |
+| **Automatic Escalation** | `CROSSFIRE_ESCALATION_PROVIDER=anthropic` | Escalates automatically if local repair oscillates or fails |
+
+```bash
+# Port a single CUDA file (without Docker/GPU sandbox)
+crossfire port samples/cuda/01_vector_add.cu --no-sandbox --provider anthropic --output vec_add.hip
+
+# Port a multi-file CUDA directory (resolves local .cuh DAG + generates CMake/setup.py patches)
+crossfire port ./my_cuda_repo --no-sandbox --output ./ported_hip
+
+# Compile, run, and verify a .hip file inside the ROCm sandbox
+crossfire verify vec_add.hip --baseline samples/baselines/01_vector_add_outputs.json --arch gfx942
+
+# Launch the FastAPI backend + Web UI (http://127.0.0.1:8000/ui/)
+crossfire serve --host 127.0.0.1 --port 8000
+```
+
+---
+
+## Architecture & Security Boundaries
 
 ```mermaid
 flowchart LR
-    A[CUDA Source] --> B[Analyze]
-    B --> C["Translate (hipify-clang + Gemma 4 12B)"]
-    C --> D["Compile (hipcc)"]
-    D -->|pass| E[Run]
-    D -->|fail| G[Debug Loop]
-    E --> F[Numerical Diff]
-    F -->|pass| H[Verified]
+    A[CUDA Source / Repo] --> B[Wave64 Auditor & CudaAnalyzer]
+    B --> C["HIPIFY + LLM Repair (ProviderRegistry)"]
+    C --> D["Ephemeral Docker Sandbox (hipcc)"]
+    D -->|pass| E[Isolated Run]
+    D -->|fail| G[Diagnostics + Oscillation Check]
+    E --> F[Finite Numerical Diff]
+    F -->|pass| H[Verified Result]
     F -->|fail| G
     G --> C
 ```
 
-1. **Analyze** — Static analysis detects CUDA patterns (kernels, cuBLAS, shared memory, etc.)
-2. **Translate** — hipify-clang does the deterministic pass. If it can't handle something, Gemma 4 12B fills the gaps.
-3. **Compile** — `hipcc` compiles the translated HIP code on MI300X.
-4. **Run** — The compiled binary runs with sample inputs on the GPU.
-5. **Diff** — Output is compared against expected values. If the error is too high, it loops back to debug.
-6. **Verified** — Result includes a verification badge and GPU attestation.
-
----
-
-## Tech Stack
-
-| Component | What we use |
-|-----------|-------------|
-| GPU | AMD MI300X (gfx942) |
-| ROCm | 7.2.3 |
-| Translation | hipify-clang + Gemma 4 12B |
-| Model serving | vLLM |
-| Agent framework | LangGraph |
-| Backend | FastAPI |
-| UI | Standalone HTML at `/ui` |
+- **Ephemeral container sandbox:** `SandboxClient.compile()` and `run()` invoke `docker run --rm` with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=64`, `--user 65534:65534`, and mount only the single job's temporary directory (`/work`). Direct host execution (`compile_direct`/`run_direct`) is disabled unless `ALLOW_UNSAFE_LOCAL_EXEC=true` is explicitly set.
+- **Honest verification levels:** Results carry `VerificationLevel` (`analyzed`, `translated`, `compiled`, `executed`, `test_verified`, `differentially_verified`, `benchmarked`, `blocked`) derived strictly from observed evidence. Stub mode never fabricates `success=True`.
+- **Finite numerical diff:** `SandboxClient.diff()` rejects `bool`, `NaN`, `Inf`, and `-Inf` values as immediate mismatches.
 
 ---
 
@@ -78,62 +130,47 @@ flowchart LR
 
 ```
 backend/app/
-├── agents/       # LangGraph state machine (6 nodes)
-├── analyzers/    # CUDA pattern detection
-├── models/       # vLLM + Fireworks clients
-├── sandbox/      # hipcc compile + run + diff
-├── migration/    # hipify adapter + repo planner
-├── memory/       # Translation cache (SQLite)
-├── rag/          # ROCm docs retrieval
-├── routers/      # API endpoints
-└── ui/           # Web UI (index.html)
+├── cli.py        # crossfire CLI (audit, port, verify, serve)
+├── agents/       # LangGraph state machine, budget guards, oscillation escalation
+├── analyzers/    # Tree-sitter CUDA analyzer + Wave64 AST/SARIF auditor
+├── models/       # ProviderRegistry, AnthropicClient, OpenAICompatClient, vLLM, Fireworks
+├── sandbox/      # Ephemeral Docker ROCm compiler/runner, diff, rocprofv3 profiler
+├── migration/    # hipify adapter, multi-file .cuh DAG planner, CMake/setup.py patcher
+├── memory/       # SQLite translation cache
+├── rag/          # ChromaDB ROCm documentation retriever
+├── middleware/   # Basic Auth, bounded Rate Limiter, 1 MiB Request Size Limit
+├── routers/      # FastAPI REST & SSE endpoints
+├── ws/           # Authenticated WebSocket status stream + Redis Pub/Sub bridge
+└── ui/           # Web UI (/ui/)
 
-samples/cuda/     # 20 CUDA test programs
-samples/baselines/ # Expected outputs for validation
-demo/             # Demo video
-docs/             # Pitch deck
+samples/cuda/         # 23 CUDA programs (including Wave64 non-pow2 & 64-bit ballot cases)
+samples/baselines/    # Analytical baseline fixtures
+.github/actions/audit # Zero-GPU composite GitHub Action
 ```
 
 ---
 
-## API
-
-| Method | Path | What it does |
-|--------|------|--------------|
-| POST | `/api/translate` | Translate a CUDA file (async) |
-| POST | `/api/translate-sync` | Translate a CUDA file (blocking) |
-| GET | `/api/jobs/{id}` | Get result with verification badge |
-| GET | `/api/samples` | List CUDA samples |
-| GET | `/health` | Health check |
-| GET | `/ui/` | Web UI |
-
----
-
-## Testing
+## Development & Testing
 
 ```bash
-cd backend && python -m pytest tests/ -v
+pip install -e ".[dev]"
+ruff check .
+PYTHONPATH=backend FIREWORKS_API_KEY=test ALLOW_STUB_FALLBACK=true ALLOW_STUB_SANDBOX=true pytest backend/tests/ -v
 ```
-
-77 tests cover CUDA pattern detection, translation, routing, numerical diff, API routes, and filename sanitization.
 
 ---
 
 ## Limitations
 
-- **Prompt-engineered inference.** Uses Gemma 4 12B with curated ROCm RAG context and prompt engineering rather than custom fine-tuned weights.
-- **Analytical baselines.** Outputs are checked against hand-coded expected values, not against actual NVIDIA GPU runs.
-- **cuDNN and Triton.** Best-effort support; manual review recommended.
-- **Multi-file repos.** Supported but each file is translated independently — no cross-file dependency resolution yet.
+- **Analytical baselines:** Sample baselines are analytically computed rather than captured from live NVIDIA hardware unless live differential verification artifacts are supplied.
+- **cuDNN and Triton:** Best-effort semantic translation; manual review is recommended for complex fused kernels.
+- **Build systems:** `build_migrator.py` generates `git apply`-ready patch suggestions for `CMakeLists.txt` and `setup.py` rather than executing full multi-target CMake builds automatically.
 
 ---
 
-## Security
+## Security & Community
 
-See [SECURITY.md](SECURITY.md) for vulnerability reporting and sandboxed GPU compilation boundaries.
-
----
-
-## License
-
-[MIT](LICENSE)
+- Security model and vulnerability reporting: [SECURITY.md](SECURITY.md)
+- Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Code of conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- License: [MIT](LICENSE)

@@ -17,8 +17,10 @@ States:
 from __future__ import annotations
 
 import asyncio
+import shutil
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 from langgraph.graph import END, StateGraph
 from loguru import logger
@@ -182,6 +184,7 @@ async def run_agent(
     force_remote: bool = False,
     max_iterations: int | None = None,
     budget: JobBudget | None = None,
+    include_dirs: list[str] | None = None,
 ) -> TranslationResult:
     """
     Run the full translation agent on a CUDA source file.
@@ -259,6 +262,7 @@ async def run_agent(
                 "start_time": start_time,
                 "runtime_usage": runtime_usage,
                 "latest_state": latest_state,
+                "include_dirs": include_dirs or [],
             }
         }
         final_state = await graph.ainvoke(state, config=config)
@@ -470,3 +474,13 @@ async def run_agent(
             budget=budget,
             completed_at=datetime.now(UTC),
         )
+    finally:
+        compile_res = latest_state.get("compile_result")
+        if isinstance(compile_res, dict):
+            bin_path = compile_res.get("binary_path")
+            if isinstance(bin_path, str) and bin_path:
+                bin_parent = Path(bin_path).parent
+                if bin_parent.name.startswith("crossfire_job_"):
+                    shutil.rmtree(bin_parent, ignore_errors=True)
+                else:
+                    Path(bin_path).unlink(missing_ok=True)

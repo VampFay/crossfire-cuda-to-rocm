@@ -85,15 +85,15 @@ BASELINES = {
     },
     "08_conv2d": {
         "outputs": {
-            "output_sum": 576.0,
-            "expected": 576.0,
+            "output_sum": 484.0,
+            "expected": 484.0,
             "max_error": 0.0,
             "status": "pass",
         },
         "inputs": {"_hardcoded": True},
     },
     "09_hello_world": {
-        "outputs": {"status": "pass"},
+        "outputs": {"verified_threads": 1, "status": "pass"},
         "inputs": {"_hardcoded": True},
     },
     "10_dot_product": {
@@ -182,6 +182,32 @@ BASELINES = {
             "status": "pass",
         },
         "inputs": {"_hardcoded": True, "SEQ": 64, "DIM": 32},
+    },
+    "21_non_pow2_grid": {
+        "outputs": {
+            "sum": float(sum((i % 33) + 1 for i in range(1023))),
+            "max_error": 0.0,
+            "status": "pass",
+        },
+        "inputs": {"_hardcoded": True, "N": 1023, "BLOCK": 65, "STRIDE": 33},
+    },
+    "22_ballot_64bit": {
+        "outputs": {
+            "count": 341,
+            "expected": 341,
+            "max_error": 0,
+            "status": "pass",
+        },
+        "inputs": {"_hardcoded": True, "N": 1023, "BLOCK": 65},
+    },
+    "23_wave64_shuffle_reduce": {
+        "outputs": {
+            "sum": 1023.0,
+            "expected": 1023.0,
+            "max_error": 0.0,
+            "status": "pass",
+        },
+        "inputs": {"_hardcoded": True, "N": 1023, "BLOCK": 65},
     },
 }
 

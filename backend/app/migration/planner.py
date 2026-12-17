@@ -6,9 +6,11 @@ files by migration strategy, and produces a MigrationPlan.
 """
 from __future__ import annotations
 
+import heapq
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from app.schemas import MigrationPlan
 
@@ -300,3 +302,129 @@ def generate_patch_bundle(changes: list[dict[str, str]]) -> str:
         if diff.strip():
             patches.append(diff)
     return "\n".join(patches)
+
+
+# ============================================================
+# Multi-file include dependency DAG
+# ============================================================
+
+_LOCAL_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
+_DAG_EXTS = {".cu", ".cuh", ".h", ".hpp", ".hh", ".hxx"}
+
+
+def _is_safe_repo_file(path: Path, repo_root: Path) -> bool:
+    """Return True if path is a regular file inside repo_root (no escaping symlink)."""
+    if path.is_symlink():
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_relative_to(repo_root):
+                return False
+        except OSError:
+            return False
+    try:
+        return path.is_file() and path.resolve().is_relative_to(repo_root)
+    except OSError:
+        return False
+
+
+def resolve_dependency_dag(repo_path: Path) -> list[dict[str, Any]]:
+    """Resolve local ``#include "..."`` dependencies into a topological DAG.
+
+    Returns ordered entries for each ``.cu`` translation unit with its direct
+    local dependencies and the unique ``include_dirs`` needed for ``-I`` flags.
+    """
+    repo_root = repo_path.resolve()
+    files: dict[str, Path] = {}
+
+    for path in sorted(repo_root.rglob("*")):
+        parts = path.relative_to(repo_root).parts
+        if any(
+            p.startswith(".") or p in {"build", "vendor", "node_modules", "__pycache__"}
+            for p in parts
+        ):
+            continue
+        if path.suffix.lower() in _DAG_EXTS and _is_safe_repo_file(path, repo_root):
+            rel = path.relative_to(repo_root).as_posix()
+            files[rel] = path
+
+    deps: dict[str, set[str]] = {rel: set() for rel in files}
+    rdeps: dict[str, set[str]] = {rel: set() for rel in files}
+
+    for rel, path in files.items():
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in _LOCAL_INCLUDE_RE.finditer(content):
+            inc_target = match.group(1)
+            for candidate in (
+                (path.parent / inc_target).resolve(),
+                (repo_root / inc_target).resolve(),
+            ):
+                if not candidate.is_relative_to(repo_root):
+                    continue
+                cand_rel = candidate.relative_to(repo_root).as_posix()
+                if cand_rel in files and cand_rel != rel:
+                    deps[rel].add(cand_rel)
+                    rdeps[cand_rel].add(rel)
+                    break
+
+    # Kahn's topological sort with deterministic lexicographical tie-breaking
+    in_degree = {rel: len(deps[rel]) for rel in files}
+    heap = [rel for rel, deg in in_degree.items() if deg == 0]
+    heapq.heapify(heap)
+    topo_order: list[str] = []
+
+    while heap:
+        node = heapq.heappop(heap)
+        topo_order.append(node)
+        for dependent in sorted(rdeps[node]):
+            in_degree[dependent] -= 1
+            if in_degree[dependent] == 0:
+                heapq.heappush(heap, dependent)
+
+    # Append any cycle participants deterministically so nothing is silently dropped
+    if len(topo_order) < len(files):
+        seen = set(topo_order)
+        for rel in sorted(files):
+            if rel not in seen:
+                topo_order.append(rel)
+
+    # Transitive include directory collection per .cu translation unit
+    def _collect_transitive_deps(start: str) -> set[str]:
+        visited: set[str] = set()
+        stack = list(deps[start])
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            stack.extend(deps.get(cur, ()))
+        return visited
+
+    ordered_units: list[dict[str, Any]] = []
+    for rel in topo_order:
+        if not rel.endswith(".cu"):
+            continue
+        trans = _collect_transitive_deps(rel)
+        inc_dirs: list[str] = []
+        seen_dirs: set[str] = set()
+        # Always include repo root + file parent if any local header is referenced
+        candidate_dirs = [files[rel].parent] + [files[d].parent for d in sorted(trans)]
+        if trans:
+            candidate_dirs.append(repo_root)
+        for d in candidate_dirs:
+            d_str = str(d.resolve())
+            if d_str not in seen_dirs:
+                seen_dirs.add(d_str)
+                inc_dirs.append(d_str)
+        ordered_units.append(
+            {
+                "path": rel,
+                "filename": files[rel].name,
+                "dependencies": sorted(trans),
+                "include_dirs": inc_dirs,
+            }
+        )
+
+    return ordered_units

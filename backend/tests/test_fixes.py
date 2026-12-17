@@ -115,7 +115,7 @@ class TestBaselineFiles:
         samples_dir = Path(__file__).parent.parent.parent / "samples" / "cuda"
         sample_stems = [f.stem for f in samples_dir.glob("*.cu")]
 
-        assert len(sample_stems) == 20, f"Expected 20 samples, found {len(sample_stems)}"
+        assert len(sample_stems) == 23, f"Expected 23 samples, found {len(sample_stems)}"
 
         missing_outputs = []
         missing_inputs = []
