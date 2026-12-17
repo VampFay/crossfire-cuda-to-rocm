@@ -27,6 +27,10 @@ from crossfire.models.openai_compat_client import (
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504, 529})
 _RAG_SECTION_RE = re.compile(r"\n*## RAG Context\b.*$", re.DOTALL)
+_ERROR_SECTION_RE = re.compile(
+    r"\n*## Previous Errors\b.*?\{\{ERROR_FEEDBACK\}\}\s*```\s*",
+    re.DOTALL,
+)
 
 
 def _is_retryable_httpx_error(exc: BaseException) -> bool:
@@ -135,18 +139,20 @@ class AnthropicClient(BaseModelClient):
     def _build_system_blocks(
         self,
         rag_context: str,
-        error_feedback: str | None,
+        is_repair: bool,
     ) -> list[dict[str, Any]]:
-        if error_feedback:
+        if is_repair:
             raw_prompt = self._debug_prompt or self._complex_prompt
         elif rag_context:
             raw_prompt = self._complex_prompt
         else:
             raw_prompt = self._simple_prompt or self._complex_prompt
 
-        # Keep the base system instructions clean and place RAG in its own cached block.
+        # Keep base_system 100% static so Anthropic prompt caching hits cache_read
+        # on every repair iteration; error_feedback is placed solely in the user message.
         base_system = _RAG_SECTION_RE.sub("", raw_prompt).replace("{{RAG_CONTEXT}}", "")
-        base_system = base_system.replace("{{ERROR_FEEDBACK}}", error_feedback or "").strip()
+        base_system = _ERROR_SECTION_RE.sub("\n\n", base_system)
+        base_system = base_system.replace("{{ERROR_FEEDBACK}}", "").strip()
 
         blocks: list[dict[str, Any]] = [
             {
@@ -208,7 +214,7 @@ class AnthropicClient(BaseModelClient):
                 "Set it in .env or environment."
             )
 
-        system_blocks = self._build_system_blocks(rag_context, error_feedback)
+        system_blocks = self._build_system_blocks(rag_context, bool(error_feedback))
         user_content = self._build_user_message(cuda_source, error_feedback)
 
         headers = {
