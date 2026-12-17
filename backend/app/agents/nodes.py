@@ -11,11 +11,13 @@ state update. The graph in graph.py wires these together.
   - debug_node broadcasts the correct (next) iteration number
   - Per-iteration strategy tracked (mechanical vs. agent_repaired vs. llm_only)
 """
-from __future__ import annotations
-
+import asyncio
+import hashlib
+import re
 import time
 from typing import Any
 
+from langchain_core.runnables import RunnableConfig
 from loguru import logger
 
 from app.agents.routing import ModelRouter
@@ -24,15 +26,265 @@ from app.analyzers.cuda_analyzer import CudaAnalyzer
 from app.config import settings
 from app.rag.retriever import RAGRetriever
 from app.sandbox.compiler import SandboxClient
-from app.schemas import MigrationStrategy, ModelChoice
+from app.schemas import CompilerDiagnostic, JobBudget, MigrationStrategy, ModelChoice
 from app.ws.handler import broadcast
+
+_DIAGNOSTIC_WITH_COL_RE = re.compile(
+    r"^(?P<file>[^:\n]+):(?P<line>\d+):(?P<column>\d+):\s*"
+    r"(?P<severity>fatal error|error|warning|note):\s*(?P<message>.+)$"
+)
+_DIAGNOSTIC_NO_COL_RE = re.compile(
+    r"^(?P<file>[^:\n]+):(?P<line>\d+):\s*"
+    r"(?P<severity>fatal error|error|warning|note):\s*(?P<message>.+)$"
+)
+
+
+def _enforce_budget(
+    action: str,
+    state: AgentState,
+    config: RunnableConfig | None = None,
+) -> None:
+    """Enforce JobBudget before executing a graph node."""
+    configurable = (config or {}).get("configurable") or {}
+    budget: JobBudget | None = configurable.get("budget")
+    if budget is None:
+        budget = JobBudget(max_attempts=state.get("max_iterations", settings.agent_max_iterations))
+
+    start_time = configurable.get("start_time")
+    wall_time_seconds = (
+        max(0.0, time.monotonic() - start_time)
+        if start_time is not None
+        else (state.get("total_latency_ms", 0) / 1000.0)
+    )
+    runtime_usage = configurable.get("runtime_usage") or {}
+    iteration = state.get("iteration", 0)
+
+    if action in ("translate", "debug"):
+        attempts = iteration
+    elif action == "analyze":
+        attempts = 0
+    else:
+        attempts = max(0, iteration - 1)
+
+    model_calls = runtime_usage.get("model_calls", 0) if action == "translate" else 0
+
+    budget.assert_available(
+        action,
+        {
+            "attempts": attempts,
+            "model_calls": model_calls,
+            "tokens": state.get("total_tokens", 0),
+            "cost_usd": state.get("total_cost_usd", 0.0),
+            "wall_time_seconds": wall_time_seconds,
+        },
+    )
+
+
+def _record_progress(config: RunnableConfig | None, updates: dict[str, Any]) -> None:
+    """Mirror incremental state updates so partial progress survives BudgetExceeded."""
+    configurable = (config or {}).get("configurable") or {}
+    latest = configurable.get("latest_state")
+    if isinstance(latest, dict):
+        latest.update(updates)
+
+
+def _extract_code_snippet(
+    source_code: str | None,
+    line: int | None,
+    context_lines: int = 5,
+) -> str | None:
+    """Extract +/- context_lines around a 1-indexed line number from source_code."""
+    if not source_code or not line or line < 1:
+        return None
+    lines = source_code.splitlines()
+    if line > len(lines):
+        return None
+    start = max(1, line - context_lines)
+    end = min(len(lines), line + context_lines)
+    snippet_lines = []
+    for lineno in range(start, end + 1):
+        marker = ">>>" if lineno == line else "   "
+        snippet_lines.append(f"{marker} {lineno:4d} | {lines[lineno - 1]}")
+    return "\n".join(snippet_lines)
+
+
+def parse_compiler_diagnostics(
+    errors_text: str | None,
+    source_code: str | None = None,
+    existing_diagnostics: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Parse hipcc stderr or enrich existing diagnostics with +/-5 line snippets."""
+    parsed: list[dict[str, Any]] = []
+
+    if existing_diagnostics:
+        for raw in existing_diagnostics:
+            line = raw.get("line")
+            snippet = raw.get("code_snippet") or _extract_code_snippet(source_code, line)
+            severity = raw.get("severity", "error")
+            if severity not in ("error", "warning", "note"):
+                severity = "error"
+            diag = CompilerDiagnostic(
+                file=raw.get("file"),
+                line=line,
+                column=raw.get("column"),
+                severity=severity,
+                message=raw.get("message", ""),
+                code_snippet=snippet,
+            )
+            parsed.append(diag.model_dump())
+        return parsed
+
+    if not errors_text:
+        return []
+
+    for raw_line in errors_text.splitlines():
+        stripped = raw_line.strip()
+        match = _DIAGNOSTIC_WITH_COL_RE.match(stripped) or _DIAGNOSTIC_NO_COL_RE.match(stripped)
+        if not match:
+            continue
+        groups = match.groupdict()
+        severity_raw = groups["severity"]
+        severity = "error" if severity_raw == "fatal error" else severity_raw
+        line_num = int(groups["line"])
+        col_num = int(groups["column"]) if groups.get("column") else None
+        diag = CompilerDiagnostic(
+            file=groups["file"],
+            line=line_num,
+            column=col_num,
+            severity=severity,  # type: ignore[arg-type]
+            message=groups["message"].strip(),
+            code_snippet=_extract_code_snippet(source_code, line_num),
+        )
+        parsed.append(diag.model_dump())
+
+    return parsed
+
+
+def _format_diagnostics_for_prompt(
+    diagnostics: list[dict[str, Any]],
+    max_items: int = 10,
+) -> str:
+    """Format structured diagnostics with code snippets for LLM repair prompts."""
+    formatted: list[str] = []
+    for diag in diagnostics[:max_items]:
+        loc_parts = [diag.get("file") or "<source>"]
+        if diag.get("line") is not None:
+            loc_parts.append(str(diag["line"]))
+        if diag.get("column") is not None:
+            loc_parts.append(str(diag["column"]))
+        loc = ":".join(loc_parts)
+        header = f"{loc} [{diag.get('severity', 'error')}] {diag.get('message', '')}"
+        snippet = diag.get("code_snippet")
+        if snippet:
+            formatted.append(f"{header}\n{snippet}")
+        else:
+            formatted.append(header)
+    return "\n\n".join(formatted)
+
+
+def _normalize_error(error_text: str) -> str:
+    """Normalize transient paths and whitespace for oscillation hashing."""
+    normalized = re.sub(r"/(?:tmp|work)/[A-Za-z0-9_.-]+", "/work/src", error_text)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    return normalized
+
+
+def _compute_attempt_hash(translated_code: str, error_text: str) -> str:
+    """Compute a stable SHA-256 hash of (translated_code, normalized_error)."""
+    payload = f"{translated_code}\n---\n{_normalize_error(error_text)}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _detect_oscillation(
+    state: AgentState,
+    translated_code: str,
+    error_text: str,
+) -> dict[str, Any]:
+    """Detect repeated (translated_code, error) pairs and escalate once or terminate."""
+    attempt_hash = _compute_attempt_hash(translated_code, error_text)
+    prev_hashes = state.get("attempt_hashes") or []
+    new_hashes = [*prev_hashes, attempt_hash]
+
+    if attempt_hash not in prev_hashes:
+        return {"attempt_hashes": new_hashes}
+
+    current_model = state.get("model_used", ModelChoice.LOCAL)
+    already_escalated = bool(state.get("escalated", False))
+    remote_available = bool(settings.fireworks_api_key)
+
+    if current_model == ModelChoice.LOCAL and not already_escalated and remote_available:
+        logger.warning(
+            f"[{state['job_id']}] Oscillation detected (hash={attempt_hash[:12]}): "
+            "escalating from LOCAL to REMOTE"
+        )
+        return {"attempt_hashes": new_hashes, "escalated": True}
+
+    logger.warning(
+        f"[{state['job_id']}] Oscillation detected (hash={attempt_hash[:12]}): "
+        "terminating repair loop early"
+    )
+    return {
+        "attempt_hashes": new_hashes,
+        "status": "failed",
+        "error": (
+            "Oscillation detected: identical failing translation and error repeated; "
+            "terminating early."
+        ),
+    }
+
+
+def _build_iteration_record(
+    state: AgentState,
+    *,
+    compile_success: bool,
+    run_success: bool,
+    diff_success: bool,
+    error_feedback: str | None = None,
+) -> dict[str, Any]:
+    """Build an immutable iteration history record from the current state."""
+    model_used_raw = state.get("model_used", ModelChoice.LOCAL)
+    model_used_val = (
+        model_used_raw.value
+        if hasattr(model_used_raw, "value")
+        else str(model_used_raw)
+    )
+    strategy_raw = state.get("migration_strategy", MigrationStrategy.LLM_ONLY)
+    strategy_val = (
+        strategy_raw.value
+        if hasattr(strategy_raw, "value")
+        else str(strategy_raw)
+    )
+    return {
+        "iteration": state.get("iteration", 1),
+        "model_used": model_used_val,
+        "compile_success": compile_success,
+        "run_success": run_success,
+        "diff_success": diff_success,
+        "tokens_used": state.get("last_iter_tokens", 0),
+        "cost_usd": state.get("last_iter_cost", 0.0),
+        "latency_ms": state.get("last_iter_latency", 0),
+        "error_feedback": error_feedback if error_feedback is not None else state.get("error_feedback"),
+        "strategy": strategy_val,
+    }
+
+
+async def _collect_attestation(sandbox: SandboxClient) -> dict[str, Any] | None:
+    """Collect GPU attestation using async method when available, else off-thread."""
+    collect_async = getattr(sandbox, "collect_attestation_async", None)
+    if callable(collect_async):
+        return await collect_async()
+    return await asyncio.to_thread(sandbox.collect_attestation)
 
 # ============================================================
 # Node 1: ANALYZE
 # ============================================================
 
-async def analyze_node(state: AgentState) -> dict[str, Any]:
+async def analyze_node(
+    state: AgentState,
+    config: RunnableConfig | None = None,
+) -> dict[str, Any]:
     """Analyze the CUDA source code statically."""
+    _enforce_budget("analyze", state, config)
     job_id = state["job_id"]
     logger.info(f"[{job_id}] ANALYZE: {state['filename']}")
 
@@ -47,20 +299,27 @@ async def analyze_node(state: AgentState) -> dict[str, Any]:
         f"kernels={analysis.kernel_count}"
     )
 
-    return {"analysis": analysis}
+    update = {"analysis": analysis}
+    _record_progress(config, update)
+    return update
 
 
 # ============================================================
 # Node 2: TRANSLATE
 # ============================================================
 
-async def translate_node(state: AgentState) -> dict[str, Any]:
+async def translate_node(
+    state: AgentState,
+    config: RunnableConfig | None = None,
+) -> dict[str, Any]:
     """Translate CUDA to ROCm using hybrid routing.
 
-    If hipify-clang is available and the previous iteration didn't fail,
-    we use the HIPIFY output as the starting point and only call the LLM
-    if compilation fails (see compile_node → debug_node flow).
+    Iteration 0 attempts deterministic HIPIFY first and persists `hipified_code`.
+    Iteration >= 1 passes the previous failing `translated_code`, structured
+    `compiler_diagnostics` (+/-5 line snippets), and original `cuda_source`
+    into the repair prompt with `MigrationStrategy.AGENT_REPAIRED`.
     """
+    _enforce_budget("translate", state, config)
     job_id = state["job_id"]
     iteration = state.get("iteration", 0)
     logger.info(f"[{job_id}] TRANSLATE: iteration={iteration + 1}")
@@ -70,10 +329,10 @@ async def translate_node(state: AgentState) -> dict[str, Any]:
         "iteration": iteration + 1,
     })
 
-    # ---- Try HIPIFY first (deterministic mechanical pass) ----
-    hipified_code = None
+    # ---- Try HIPIFY first on iteration 0 (deterministic mechanical pass) ----
+    hipified_code = state.get("hipified_code")
     strategy = MigrationStrategy.LLM_ONLY
-    if iteration == 0:  # only first pass; later iterations use LLM repair
+    if iteration == 0:
         try:
             from app.migration.hipify_adapter import hipify_file
             hipified_code = await hipify_file(state["cuda_source"], state["filename"])
@@ -87,9 +346,10 @@ async def translate_node(state: AgentState) -> dict[str, Any]:
         except (OSError, RuntimeError, ValueError) as e:
             logger.warning(f"[{job_id}] HIPIFY failed: {e} — falling back to LLM")
 
-    # If hipify succeeded and we have no prior error feedback, skip the LLM
-    if hipified_code is not None and not state.get("error_feedback"):
-        return {
+    # If hipify succeeded on iteration 0 and we have no prior error feedback, skip the LLM
+    if iteration == 0 and hipified_code is not None and not state.get("error_feedback"):
+        update = {
+            "hipified_code": hipified_code,
             "translated_code": hipified_code,
             "model_used": ModelChoice.LOCAL,
             "iteration": iteration + 1,
@@ -105,8 +365,10 @@ async def translate_node(state: AgentState) -> dict[str, Any]:
             "run_result": None,
             "diff_result": None,
         }
+        _record_progress(config, update)
+        return update
 
-    # ---- LLM translation (first pass or repair after hipify failed) ----
+    # ---- LLM translation (first pass fallback or iteration >= 1 repair) ----
     rag_context = state.get("rag_context", "")
     if not rag_context:
         retriever = RAGRetriever()
@@ -117,31 +379,64 @@ async def translate_node(state: AgentState) -> dict[str, Any]:
             logger.warning(f"[{job_id}] RAG retrieval failed: {e}")
             rag_context = ""
 
-    # If we have a hipified base and error feedback, ask the LLM to REPAIR it
     cuda_source_for_llm = state["cuda_source"]
-    extra_feedback = ""
-    if hipified_code is not None and state.get("error_feedback"):
-        cuda_source_for_llm = hipified_code
-        extra_feedback = (
-            "\n\nNote: The input below has already been mechanically hipified. "
-            "Fix the compilation/runtime errors while preserving the hipified API names."
+    repair_feedback = state.get("error_feedback") or ""
+
+    if iteration >= 1:
+        strategy = MigrationStrategy.AGENT_REPAIRED
+        prev_code = state.get("translated_code") or hipified_code or ""
+        diagnostics = state.get("compiler_diagnostics") or []
+        feedback_sections: list[str] = []
+
+        if diagnostics:
+            feedback_sections.append(
+                "STRUCTURED COMPILER DIAGNOSTICS:\n"
+                + _format_diagnostics_for_prompt(diagnostics)
+            )
+        if repair_feedback and (not diagnostics or "RUNTIME ERRORS:" in repair_feedback or "OUTPUT MISMATCH:" in repair_feedback):
+            feedback_sections.append(repair_feedback)
+        elif not diagnostics and not repair_feedback:
+            feedback_sections.append("Previous translation attempt failed verification.")
+
+        if prev_code:
+            feedback_sections.append(
+                f"PREVIOUS FAILING HIP TRANSLATION:\n```cpp\n{prev_code}\n```"
+            )
+        if state.get("escalated"):
+            feedback_sections.append(
+                "ESCALATION NOTE: Local model repeated the previous failure. "
+                "Fix the root cause cleanly."
+            )
+        repair_feedback = "\n\n".join(feedback_sections)
+    elif hipified_code is not None and repair_feedback:
+        cuda_source_for_llm = state["cuda_source"]
+        repair_feedback = (
+            f"{repair_feedback}\n\n"
+            f"MECHANICALLY HIPIFIED CODE TO REPAIR:\n```cpp\n{hipified_code}\n```"
         )
         strategy = MigrationStrategy.AGENT_REPAIRED
 
     router = ModelRouter()
-    router.reset_counters()
     analysis = state["analysis"]
     force_remote = state.get("force_remote", False)
-    model_choice = router.route(analysis, force_remote=force_remote)
+    if state.get("escalated") and settings.fireworks_api_key:
+        model_choice = ModelChoice.REMOTE
+    else:
+        model_choice = router.route(analysis, force_remote=force_remote)
 
     logger.info(f"[{job_id}] Routing to: {model_choice.value}")
+
+    configurable = (config or {}).get("configurable") or {}
+    runtime_usage = configurable.get("runtime_usage")
+    if isinstance(runtime_usage, dict):
+        runtime_usage["model_calls"] = runtime_usage.get("model_calls", 0) + 1
 
     start = time.time()
     model = router.get_model(model_choice)
     response = await model.translate(
         cuda_source=cuda_source_for_llm,
         rag_context=rag_context,
-        error_feedback=(state.get("error_feedback") or "") + extra_feedback,
+        error_feedback=repair_feedback or None,
     )
     latency_ms = int((time.time() - start) * 1000)
 
@@ -157,7 +452,8 @@ async def translate_node(state: AgentState) -> dict[str, Any]:
         f"stub={stub_mode}, strategy={strategy.value}"
     )
 
-    return {
+    update = {
+        "hipified_code": hipified_code,
         "translated_code": translated,
         "rag_context": rag_context,
         "model_used": model_choice,
@@ -174,14 +470,20 @@ async def translate_node(state: AgentState) -> dict[str, Any]:
         "run_result": None,
         "diff_result": None,
     }
+    _record_progress(config, update)
+    return update
 
 
 # ============================================================
 # Node 3: COMPILE
 # ============================================================
 
-async def compile_node(state: AgentState) -> dict[str, Any]:
+async def compile_node(
+    state: AgentState,
+    config: RunnableConfig | None = None,
+) -> dict[str, Any]:
     """Compile the translated code with hipcc."""
+    _enforce_budget("compile", state, config)
     job_id = state["job_id"]
     logger.info(f"[{job_id}] COMPILE")
 
@@ -190,9 +492,10 @@ async def compile_node(state: AgentState) -> dict[str, Any]:
         "iteration": state["iteration"],
     })
 
+    translated_code = state.get("translated_code") or ""
     sandbox = SandboxClient()
-    result = await sandbox.compile_direct(
-        state["translated_code"],
+    result = await sandbox.compile(
+        translated_code,
         filename=state["filename"].replace(".cu", ".hip"),
     )
 
@@ -201,23 +504,49 @@ async def compile_node(state: AgentState) -> dict[str, Any]:
     # Capture GPU attestation at compile time (proves which toolchain ran)
     gpu_attestation = None
     try:
-        attestation = sandbox.collect_attestation()
-        gpu_attestation = attestation
+        gpu_attestation = await _collect_attestation(sandbox)
     except (OSError, RuntimeError) as e:
         logger.warning(f"[{job_id}] GPU attestation collection failed: {e}")
 
-    return {
-        "compile_result": result.model_dump(),
+    compile_dict = result.model_dump()
+    diagnostics = parse_compiler_diagnostics(
+        result.errors,
+        source_code=translated_code,
+        existing_diagnostics=compile_dict.get("diagnostics") or None,
+    )
+
+    update: dict[str, Any] = {
+        "compile_result": compile_dict,
         "gpu_attestation": gpu_attestation,
+        "compiler_diagnostics": diagnostics,
     }
+
+    if not result.success:
+        err_text = result.errors or "Compilation failed"
+        record = _build_iteration_record(
+            state,
+            compile_success=False,
+            run_success=False,
+            diff_success=False,
+            error_feedback=err_text,
+        )
+        update["history"] = [*state.get("history", []), record]
+        update.update(_detect_oscillation(state, translated_code, err_text))
+
+    _record_progress(config, update)
+    return update
 
 
 # ============================================================
 # Node 4: RUN
 # ============================================================
 
-async def run_node(state: AgentState) -> dict[str, Any]:
+async def run_node(
+    state: AgentState,
+    config: RunnableConfig | None = None,
+) -> dict[str, Any]:
     """Run the compiled binary on AMD GPU with sample inputs."""
+    _enforce_budget("run", state, config)
     job_id = state["job_id"]
     logger.info(f"[{job_id}] RUN")
 
@@ -230,12 +559,14 @@ async def run_node(state: AgentState) -> dict[str, Any]:
     compile_result = state["compile_result"]
 
     if not compile_result or not compile_result.get("success"):
-        return {"run_result": {"success": False, "stderr": "Compile failed"}}
+        update = {"run_result": {"success": False, "stderr": "Compile failed"}}
+        _record_progress(config, update)
+        return update
 
     binary_path = compile_result["binary_path"]
     inputs = await _load_baseline_inputs(state["filename"])
 
-    result = await sandbox.run_direct(binary_path, inputs, timeout=settings.sandbox_timeout)
+    result = await sandbox.run(binary_path, inputs, timeout=settings.sandbox_timeout)
 
     logger.info(f"[{job_id}] Run: success={result.success}")
 
@@ -278,21 +609,28 @@ async def run_node(state: AgentState) -> dict[str, Any]:
             "stub_mode": True,
         }
 
-    # Cleanup binary to avoid /tmp filling up
-    sandbox._cleanup_files(binary_path)
+    # Cleanup binary to avoid /tmp filling up (when local helper exists)
+    if binary_path and hasattr(sandbox, "_cleanup_files"):
+        sandbox._cleanup_files(binary_path)
 
-    return {
+    update = {
         "run_result": result.model_dump(),
         "gpu_metrics": gpu_metrics_dict,
     }
+    _record_progress(config, update)
+    return update
 
 
 # ============================================================
 # Node 5: DIFF
 # ============================================================
 
-async def diff_node(state: AgentState) -> dict[str, Any]:
+async def diff_node(
+    state: AgentState,
+    config: RunnableConfig | None = None,
+) -> dict[str, Any]:
     """Numerically diff run outputs against CUDA baseline."""
+    _enforce_budget("diff", state, config)
     job_id = state["job_id"]
     logger.info(f"[{job_id}] DIFF")
 
@@ -303,10 +641,30 @@ async def diff_node(state: AgentState) -> dict[str, Any]:
 
     sandbox = SandboxClient()
     run_result = state["run_result"]
+    compile_result = state.get("compile_result", {}) or {}
+    translated_code = state.get("translated_code") or ""
     baseline_outputs = await _load_baseline_outputs(state["filename"])
 
     if not run_result or not run_result.get("success"):
-        return {"diff_result": {"success": False, "threshold": settings.agent_diff_threshold, "baseline_source": "analytical"}}
+        err_text = (run_result or {}).get("stderr") or "Runtime failed"
+        record = _build_iteration_record(
+            state,
+            compile_success=compile_result.get("success", False),
+            run_success=False,
+            diff_success=False,
+            error_feedback=err_text,
+        )
+        update: dict[str, Any] = {
+            "diff_result": {
+                "success": False,
+                "threshold": settings.agent_diff_threshold,
+                "baseline_source": "analytical",
+            },
+            "history": [*state.get("history", []), record],
+        }
+        update.update(_detect_oscillation(state, translated_code, err_text))
+        _record_progress(config, update)
+        return update
 
     diff = sandbox.diff(
         run_result.get("outputs", {}),
@@ -317,39 +675,38 @@ async def diff_node(state: AgentState) -> dict[str, Any]:
 
     logger.info(f"[{job_id}] Diff: success={diff.success}, max_err={diff.max_abs_error}")
 
-    history = state.get("history", [])
-    compile_result = state.get("compile_result", {}) or {}
-    history.append({
-        "iteration": state["iteration"],
-        "model_used": (
-            state["model_used"].value
-            if hasattr(state.get("model_used", ModelChoice.LOCAL), "value")
-            else state.get("model_used", "local")
-        ),
-        "compile_success": compile_result.get("success", False),
-        "run_success": run_result.get("success", False),
-        "diff_success": diff.success,
-        "tokens_used": state.get("last_iter_tokens", 0),
-        "cost_usd": state.get("last_iter_cost", 0.0),
-        "latency_ms": state.get("last_iter_latency", 0),
-        "error_feedback": state.get("error_feedback"),
-        "strategy": state.get("migration_strategy", MigrationStrategy.LLM_ONLY).value
-            if hasattr(state.get("migration_strategy", MigrationStrategy.LLM_ONLY), "value")
-            else state.get("migration_strategy", "llm_only"),
-    })
-
-    return {
+    record = _build_iteration_record(
+        state,
+        compile_success=compile_result.get("success", False),
+        run_success=run_result.get("success", False),
+        diff_success=diff.success,
+        error_feedback=state.get("error_feedback"),
+    )
+    update = {
         "diff_result": diff.model_dump(),
-        "history": history,
+        "history": [*state.get("history", []), record],
     }
+    if not diff.success:
+        err_summary = (
+            f"OUTPUT MISMATCH: max_abs_error={diff.max_abs_error}, "
+            f"mse={diff.mse}, mismatched={diff.mismatched_keys}"
+        )
+        update.update(_detect_oscillation(state, translated_code, err_summary))
+
+    _record_progress(config, update)
+    return update
 
 
 # ============================================================
 # Node 6: DEBUG (formats error feedback)
 # ============================================================
 
-async def debug_node(state: AgentState) -> dict[str, Any]:
+async def debug_node(
+    state: AgentState,
+    config: RunnableConfig | None = None,
+) -> dict[str, Any]:
     """Format compile/run/diff errors as feedback for the next iteration."""
+    _enforce_budget("debug", state, config)
     job_id = state["job_id"]
     logger.info(f"[{job_id}] DEBUG")
 
@@ -363,8 +720,17 @@ async def debug_node(state: AgentState) -> dict[str, Any]:
 
     compile_result = state.get("compile_result", {})
     if compile_result and not compile_result.get("success"):
-        errors = compile_result.get("errors", "")
-        feedback_parts.append(f"COMPILE ERRORS:\n{errors}")
+        diagnostics = state.get("compiler_diagnostics") or parse_compiler_diagnostics(
+            compile_result.get("errors"),
+            source_code=state.get("translated_code"),
+        )
+        if diagnostics:
+            feedback_parts.append(
+                f"COMPILE ERRORS:\n{_format_diagnostics_for_prompt(diagnostics)}"
+            )
+        else:
+            errors = compile_result.get("errors", "")
+            feedback_parts.append(f"COMPILE ERRORS:\n{errors}")
 
     run_result = state.get("run_result", {})
     if run_result and not run_result.get("success"):
@@ -383,7 +749,9 @@ async def debug_node(state: AgentState) -> dict[str, Any]:
     feedback = "\n\n".join(feedback_parts) if feedback_parts else "Unknown error"
     logger.debug(f"[{job_id}] Feedback: {feedback[:200]}...")
 
-    return {"error_feedback": feedback}
+    update = {"error_feedback": feedback}
+    _record_progress(config, update)
+    return update
 
 
 # ============================================================

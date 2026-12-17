@@ -46,6 +46,75 @@ def _load_prompt(name: str) -> str:
     return path.read_text()
 
 
+def context_window_for_model(model: str) -> int:
+    """Return the context window size (in tokens) for a model name."""
+    lower = model.lower()
+    if "deepseek" in lower:
+        return 16384
+    return 8192
+
+
+def build_translation_messages(
+    model: str,
+    system_prompt: str,
+    cuda_source: str,
+    rag_context: str = "",
+    error_feedback: str | None = None,
+) -> list[dict[str, str]]:
+    """Build chat messages for translation, substituting templates and merging Gemma system role."""
+    system = system_prompt.replace("{{RAG_CONTEXT}}", rag_context).replace(
+        "{{ERROR_FEEDBACK}}", error_feedback or ""
+    )
+    user = f"Translate this CUDA code to ROCm/HIP:\n\n```cuda\n{cuda_source}\n```"
+    if error_feedback:
+        user += f"\n\nPrevious attempt failed. Fix these issues:\n```\n{error_feedback}\n```"
+
+    if "gemma" in model.lower():
+        merged_user = f"{system}\n\n---\n\n{user}" if system else user
+        return [{"role": "user", "content": merged_user}]
+
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def compute_output_token_budget(
+    messages: list[dict[str, str]],
+    requested_max_tokens: int,
+    model: str = "",
+    context_window: int | None = None,
+    min_output_tokens: int = 256,
+    safety_margin: int = 100,
+) -> int:
+    """Calculate max output tokens dynamically so input + output fit within the context window."""
+    window = context_window or context_window_for_model(model)
+    input_chars = sum(len(m.get("content", "")) for m in messages)
+    estimated_input_tokens = input_chars // 4
+    max_output = min(requested_max_tokens, window - estimated_input_tokens - safety_margin)
+    return max(max_output, min_output_tokens)
+
+
+_CPP_FENCE_RE = re.compile(
+    r"```(?:cpp|hip|cuda|c\+\+|cpp17|hip-cpp|rocm|c)\s*\n(.*?)```",
+    re.DOTALL | re.IGNORECASE,
+)
+_ANY_FENCE_RE = re.compile(r"```[A-Za-z0-9_+-]*\s*\n(.*?)```", re.DOTALL)
+
+
+def extract_code_block(content: str) -> str:
+    """Extract the largest C++/HIP fenced code block from model output."""
+    cpp_matches = [m.strip() for m in _CPP_FENCE_RE.findall(content) if m.strip()]
+    if cpp_matches:
+        return max(cpp_matches, key=len)
+
+    any_matches = [m.strip() for m in _ANY_FENCE_RE.findall(content) if m.strip()]
+    if any_matches:
+        return max(any_matches, key=len)
+
+    return content.strip()
+
+
 class VLLMClient(BaseModelClient):
     """Client for local vLLM server (OpenAI-compatible API)."""
 
@@ -81,33 +150,14 @@ class VLLMClient(BaseModelClient):
     )
     async def _call_vllm(
         self,
-        system: str,
-        user: str,
+        messages: list[dict[str, str]],
     ) -> ModelResponse:
-        """Internal: call vLLM with retry. Returns extracted code. Raises on exhaustion.
-
-        NOTE: Gemma does not support the 'system' role. We merge the system
-        prompt into the user message instead.
-        """
-        # Check if model is Gemma (doesn't support system role)
-        is_gemma = "gemma" in self.model.lower()
-
-        if is_gemma:
-            # Merge system prompt into user message
-            merged_user = f"{system}\n\n---\n\n{user}" if system else user
-            messages = [{"role": "user", "content": merged_user}]
-        else:
-            messages = [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ]
-
-        # Calculate max_tokens dynamically — leave room for input
-        # Model supports 8192 total context. Input + output must fit.
-        input_chars = sum(len(m["content"]) for m in messages)
-        estimated_input_tokens = input_chars // 4  # rough: 4 chars per token
-        max_output = min(settings.vllm_max_tokens, 8192 - estimated_input_tokens - 100)
-        max_output = max(max_output, 256)  # minimum viable output
+        """Internal: call vLLM with retry. Returns extracted code. Raises on exhaustion."""
+        max_output = compute_output_token_budget(
+            messages,
+            requested_max_tokens=settings.vllm_max_tokens,
+            model=self.model,
+        )
 
         response = await self.client.chat.completions.create(
             model=self.model,
@@ -154,20 +204,22 @@ class VLLMClient(BaseModelClient):
           - Otherwise re-raises — the agent loop fails visibly. We NEVER
             silently fabricate a "translation".
         """
-        if error_feedback:
-            system_prompt = self._debug_prompt or self._simple_prompt
-        else:
-            system_prompt = self._simple_prompt
+        system_prompt = (self._debug_prompt or self._simple_prompt) if error_feedback else self._simple_prompt
+        messages = build_translation_messages(
+            model=self.model,
+            system_prompt=system_prompt,
+            cuda_source=cuda_source,
+            rag_context=rag_context,
+            error_feedback=error_feedback,
+        )
 
-        system = system_prompt.replace("{{RAG_CONTEXT}}", rag_context)
-        user = f"Translate this CUDA code to ROCm/HIP:\n\n```cuda\n{cuda_source}\n```"
-        if error_feedback:
-            user += f"\n\nPrevious attempt failed. Fix these issues:\n```\n{error_feedback}\n```"
-
-        logger.debug(f"vLLM translate: model={self.model}, prompt={len(system)} chars")
+        logger.debug(
+            f"vLLM translate: model={self.model}, messages={len(messages)}, "
+            f"chars={sum(len(m['content']) for m in messages)}"
+        )
 
         try:
-            model_response = await self._call_vllm(system, user)
+            model_response = await self._call_vllm(messages)
             logger.debug(
                 f"vLLM response: {len(model_response.code)} chars, "
                 f"{model_response.tokens_used} tokens (FREE)"
@@ -202,21 +254,26 @@ class VLLMClient(BaseModelClient):
         error_feedback: str | None = None,
     ):
         """Stream translation tokens from vLLM. Yields token strings."""
-        system_prompt = self._debug_prompt if error_feedback else self._simple_prompt
-        system = system_prompt.replace("{{RAG_CONTEXT}}", rag_context)
-        user = f"Translate this CUDA code to ROCm/HIP:\n\n```cuda\n{cuda_source}\n```"
-        if error_feedback:
-            user += f"\n\nPrevious attempt failed. Fix these issues:\n```\n{error_feedback}\n```"
+        system_prompt = (self._debug_prompt or self._simple_prompt) if error_feedback else self._simple_prompt
+        messages = build_translation_messages(
+            model=self.model,
+            system_prompt=system_prompt,
+            cuda_source=cuda_source,
+            rag_context=rag_context,
+            error_feedback=error_feedback,
+        )
+        max_output = compute_output_token_budget(
+            messages,
+            requested_max_tokens=settings.vllm_max_tokens,
+            model=self.model,
+        )
 
         try:
             stream = await self.client.chat.completions.create(
                 model=self.model,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
+                messages=messages,
                 temperature=settings.vllm_temperature,
-                max_tokens=settings.vllm_max_tokens,
+                max_tokens=max_output,
                 stream=True,
                 stream_options={"include_usage": True},
             )
@@ -232,12 +289,8 @@ class VLLMClient(BaseModelClient):
                 raise
 
     def _extract_code(self, content: str) -> str:
-        """Extract code from markdown code blocks."""
-        pattern = r"```(?:cpp|hip|cuda|c\+\+|cpp17|hip-cpp|rocm|c)?\s*\n(.*?)```"
-        matches = re.findall(pattern, content, re.DOTALL)
-        if matches:
-            return matches[0].strip()
-        return content.strip()
+        """Extract the largest C++/HIP code block from markdown output."""
+        return extract_code_block(content)
 
     def _stub_translate(self, cuda_source: str) -> str:
         """

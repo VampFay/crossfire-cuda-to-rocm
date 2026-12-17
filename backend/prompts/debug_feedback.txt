@@ -25,6 +25,7 @@ The following errors were reported from the previous translation attempt:
    - Out-of-bounds access (check grid/block dimensions)
 
 3. **Output mismatch (numerical diff failed)**: Common issues:
+   - **Wave32 vs Wave64 bug on MI300X (`warpSize == 64`)**: Hardcoded `offset = 16`, `WARP_SIZE 32`, or 32-bit `0xFFFFFFFF` / `unsigned int` masks with `__shfl_*_sync` / `__ballot_sync` miss lanes 32–63! Fix by using `offset = warpSize / 2`, `warpSize`, `uint64_t` for `__ballot_sync`, and `0xFFFFFFFFFFFFFFFFULL` (or `~0ULL`).
    - Wrong algorithm (e.g., transposed matrix multiply)
    - Wrong reduction order (floating-point non-associativity)
    - Wrong indexing (off-by-one in tiling)
@@ -34,12 +35,12 @@ The following errors were reported from the previous translation attempt:
 ## Translation Rules (apply faithfully)
 
 Apply all standard CUDA-to-ROCm substitutions:
-- `cudaXxx` → `hipXxx`
+- `cudaXxx` → `hipXxx` (e.g., `cudaResourceDesc` → `hipResourceDesc`, `cudaTextureDesc` → `hipTextureDesc`, NOT driver-API `HIP_RESOURCE_DESC`)
 - `cublasXxx` → `hipblasXxx`
 - `cudnnXxx` → `miopenXxx` (check signature in RAG context!)
 - `#include <cuda_runtime.h>` → `#include <hip/hip_runtime.h>`
 - Kernel launch: `kernel<<<b,t,s,stream>>>(args)` → `hipLaunchKernelGGL(kernel, dim3(b), dim3(t), s, stream, args)`
-- Warp primitives (`__shfl_*_sync`): unchanged
+- Warp primitives (`__shfl_*_sync`, `__ballot_sync`, `__any_sync`, `__all_sync`): use Wave64-safe `warpSize` (`offset = warpSize / 2`), `uint64_t` ballot/lane masks, and `0xFFFFFFFFFFFFFFFFULL` / `~0ULL` (never `0xFFFFFFFF` or `offset = 16`)
 - `__global__`, `__shared__`, `__device__`, `blockIdx`, `threadIdx`: unchanged
 
 ## Output Format

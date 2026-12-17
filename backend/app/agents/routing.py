@@ -6,6 +6,7 @@ across all translations, enabling HTTP connection pooling.
 """
 from __future__ import annotations
 
+import asyncio
 import threading
 from typing import TYPE_CHECKING
 
@@ -37,25 +38,18 @@ class ModelRouter:
         if self._initialized:
             return
         self._local_model: VLLMClient | None = None
+        self._local_loop_id: int | None = None
         self._remote_model: FireworksClient | None = None
+        self._remote_loop_id: int | None = None
         self._initialized = True
 
-    def reset_counters(self):
-        """Reset per-job state. Call before each translation.
+    def reset_counters(self) -> None:
+        """Deprecated no-op retained for callers like routers/stream.py.
 
-        NOTE: We intentionally drop the cached model clients here rather than
-        calling ``reset_counters()`` on them. In the RQ worker (separate
-        process), each translation runs inside its own ``asyncio.run()``.
-        ``AsyncOpenAI`` clients bind to the event loop that was active at
-        construction time, so reusing a client across ``asyncio.run()`` calls
-        raises "RuntimeError: Future attached to a different loop". Clearing
-        the references here forces ``get_model()`` to build a fresh client
-        bound to the current job's event loop. Per-job token/cost tracking is handled by the caller,
-        which reads ``model.tokens_used`` after ``translate_node`` and
-        accumulates it into the job's running total.
+        Per-call token/cost/stub metrics are returned on immutable ModelResponse
+        instances rather than stored on singleton clients.
         """
-        self._local_model = None
-        self._remote_model = None
+        return
 
     def route(
         self,
@@ -99,21 +93,29 @@ class ModelRouter:
         return ModelChoice.LOCAL
 
     def get_model(self, choice: ModelChoice):
-        """Get the cached model client for the given choice."""
+        """Get the cached model client for the given choice (rebuilt if event loop changed)."""
+        try:
+            loop_id: int | None = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = None
+
         if choice == ModelChoice.LOCAL:
-            if self._local_model is None:
+            if self._local_model is None or (loop_id is not None and self._local_loop_id != loop_id):
                 self._local_model = VLLMClient()
+                self._local_loop_id = loop_id
             return self._local_model
         elif choice == ModelChoice.REMOTE:
-            if self._remote_model is None:
+            if self._remote_model is None or (loop_id is not None and self._remote_loop_id != loop_id):
                 self._remote_model = FireworksClient()
+                self._remote_loop_id = loop_id
             return self._remote_model
         else:
             raise ValueError(f"Unknown model choice: {choice}")
 
     async def close(self):
         """Close model client connections. Call on app shutdown."""
-        # AsyncOpenAI clients don't need explicit close, but we clear refs
         self._local_model = None
+        self._local_loop_id = None
         self._remote_model = None
+        self._remote_loop_id = None
         logger.info("Model clients cleared")

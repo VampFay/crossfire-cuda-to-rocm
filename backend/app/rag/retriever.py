@@ -25,7 +25,8 @@ class RAGRetriever:
     # Maximum retry attempts on ChromaDB connection failure
     MAX_INIT_RETRIES = 3
 
-    def __init__(self):
+    def __init__(self, persist_dir: str | None = None):
+        self._persist_dir = persist_dir
         self._client = None
         self._collection = None
         self._embedding_fn = None
@@ -57,7 +58,14 @@ class RAGRetriever:
                     self._embedding_fn = None  # ChromaDB will use its default (all-MiniLM-L6-v2)
 
                 # Client
-                if settings.chroma_available:
+                if self._persist_dir is not None:
+                    # Explicit output/persist directory (e.g., build_rag.py --output)
+                    Path(self._persist_dir).mkdir(parents=True, exist_ok=True)
+                    self._client = chromadb.PersistentClient(
+                        path=self._persist_dir,
+                    )
+                    logger.info(f"ChromaDB: local persistent at {self._persist_dir}")
+                elif settings.chroma_available:
                     # Remote ChromaDB (docker-compose service)
                     self._client = chromadb.HttpClient(
                         host=settings.chroma_host,
@@ -121,13 +129,11 @@ class RAGRetriever:
 
             from build_rag import CURATED_CHUNKS  # type: ignore
 
+            ids = [chunk["id"] for chunk in CURATED_CHUNKS]
             documents = [chunk["text"] for chunk in CURATED_CHUNKS]
             metadatas = [chunk.get("metadata", {}) for chunk in CURATED_CHUNKS]
 
-            # Use stable IDs based on chunk index (idempotent — safe to re-run)
-            ids = [f"curated_{i}" for i in range(len(documents))]
-
-            # Use upsert (idempotent — works whether or not chunks already exist)
+            # Use upsert with chunk["id"] (idempotent — prevents duplicates)
             self._collection.upsert(
                 documents=documents,
                 metadatas=metadatas,
@@ -215,7 +221,12 @@ class RAGRetriever:
 
         return " ".join(parts)[:1000]  # Cap at 1000 chars
 
-    def add_documents(self, documents: list[str], metadatas: list[dict] | None = None):
+    def add_documents(
+        self,
+        documents: list[str],
+        metadatas: list[dict] | None = None,
+        ids: list[str] | None = None,
+    ):
         """Add documents to the ChromaDB collection.
 
         Used by scripts/build_rag.py to populate the RAG corpus.
@@ -227,8 +238,10 @@ class RAGRetriever:
             logger.error("Cannot add documents: RAG not initialized")
             return
 
-        # Generate stable IDs
-        ids = [f"doc_{i}" for i in range(len(documents))]
+        if ids is None:
+            ids = [f"doc_{i}" for i in range(len(documents))]
+        elif len(ids) != len(documents):
+            raise ValueError(f"ids length ({len(ids)}) must match documents length ({len(documents)})")
 
         # Use upsert for idempotency
         self._collection.upsert(
