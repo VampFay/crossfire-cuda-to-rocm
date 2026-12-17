@@ -225,5 +225,57 @@ class TestSampleRegression:
             assert 0.0 <= result.difficulty_score <= 1.0
 
 
+class TestTreeSitterUtf8AndAccuracy:
+
+    def test_utf8_multibyte_chars_do_not_corrupt_extractions(self):
+        """Multi-byte UTF-8 chars (—, →) must not shift tree-sitter byte offsets."""
+        src = (
+            "// Banner — translate cuBLAS → hipBLAS — extra arrows →→→\n"
+            "__global__ void exact_kernel_name(float* out, int pred) {\n"
+            "    __shared__ float tile[64];\n"
+            "    uint64_t m = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, pred);\n"
+            "    tile[threadIdx.x] = (float)m;\n"
+            "}\n"
+        )
+        ts = _analyze_with_tree_sitter(src)
+        assert ts["kernel_count"] == 1
+        assert ts["has_shared_memory"] is True
+        assert ts["has_warp_primitives"] is True
+        assert "exact_kernel_name" in ts["function_names"]
+        assert "__ballot_sync" in ts["call_expressions"]
+
+    def test_tree_sitter_ignores_global_and_shared_in_comments_and_strings(self):
+        src = (
+            "// __global__ void fake_line_comment() {}\n"
+            "/* __global__ void fake_block_comment() { __shared__ float x[4]; } */\n"
+            "void real_host_fn() {\n"
+            '    const char* s = "__global__ void fake_string() {}";\n'
+            '    const char* s2 = "__shared__ __ballot_sync";\n'
+            "    // __shared__ float y[8];\n"
+            "}\n"
+        )
+        ts = _analyze_with_tree_sitter(src)
+        assert ts["kernel_count"] == 0
+        assert ts["has_shared_memory"] is False
+        assert ts["has_warp_primitives"] is False
+        assert ts["function_names"] == ["real_host_fn"]
+
+        res = analyze_cuda(src, "comments_only.cu")
+        assert res.kernel_count == 0
+        assert res.has_shared_memory is False
+        assert res.has_warp_primitives is False
+
+    def test_regex_fallback_with_utf8_and_comments(self, monkeypatch):
+        """Regex fallback mode must also detect __ballot_sync and ignore comments/strings."""
+        import app.analyzers.cuda_analyzer as ca
+
+        monkeypatch.setattr(ca, "_analyze_with_tree_sitter", lambda _src: {})
+        fake_src = '// __global__ void fake() {}\nconst char* s = "__global__ void s() {}";\n'
+        assert analyze_cuda(fake_src).kernel_count == 0
+
+        ballot_src = "void k() { uint64_t m = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, 1); }\n"
+        assert analyze_cuda(ballot_src).has_warp_primitives is True
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
