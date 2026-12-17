@@ -1,0 +1,265 @@
+"""Tests for the Crossfire CLI (``app.cli``) and entrypoint registration."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from app import __version__
+from app.cli import main
+from app.models.base import ModelResponse
+from app.schemas import CompileResult, DiffResult, RunResult
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+SAMPLE_REDUCE = REPO_ROOT / "samples" / "cuda" / "06_custom_reduce.cu"
+SAMPLE_VECTOR_ADD = REPO_ROOT / "samples" / "cuda" / "01_vector_add.cu"
+
+try:
+    import app.analyzers.wave64_auditor  # noqa: F401
+
+    HAS_WAVE64_AUDITOR = True
+except ImportError:
+    HAS_WAVE64_AUDITOR = False
+
+
+CLEAN_CUDA_SOURCE = """\
+#include <cuda_runtime.h>
+
+__global__ void scale_array(float* out, const float* in, float alpha, int n) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        out[idx] = alpha * in[idx];
+    }
+}
+"""
+
+
+def test_pyproject_registers_crossfire_script():
+    """pyproject.toml registers crossfire = app.cli:main under [project.scripts]."""
+    pyproject_path = REPO_ROOT / "pyproject.toml"
+    data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    assert data["project"]["scripts"]["crossfire"] == "app.cli:main"
+
+
+def test_cli_version_flag(capsys):
+    """crossfire --version prints crossfire-rocm <version> and exits 0."""
+    rc = main(["--version"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out.strip() == f"crossfire-rocm {__version__}"
+
+
+def test_cli_version_subprocess():
+    """python -m app.cli --version prints crossfire-rocm <version> cleanly."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT / "backend")
+    proc = subprocess.run(
+        [sys.executable, "-m", "app.cli", "--version"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == f"crossfire-rocm {__version__}"
+
+
+def test_cli_audit_missing_path_returns_nonzero(capsys):
+    """crossfire audit on a nonexistent path exits non-zero when auditor is present."""
+    if not HAS_WAVE64_AUDITOR:
+        pytest.skip("wave64_auditor module not yet merged")
+    rc = main(["audit", str(REPO_ROOT / "does_not_exist_12345.cu")])
+    captured = capsys.readouterr()
+    assert rc != 0
+    assert "not found" in captured.err.lower()
+
+
+@pytest.mark.skipif(not HAS_WAVE64_AUDITOR, reason="wave64_auditor module not yet merged")
+def test_cli_audit_json_format(capsys):
+    """crossfire audit samples/cuda/06_custom_reduce.cu --format json emits valid JSON findings."""
+    rc = main(["audit", str(SAMPLE_REDUCE), "--format", "json", "--fail-on", "none"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    data = json.loads(captured.out)
+    findings = data["findings"] if isinstance(data, dict) and "findings" in data else data
+    assert isinstance(findings, list)
+    assert len(findings) >= 1
+
+
+@pytest.mark.skipif(not HAS_WAVE64_AUDITOR, reason="wave64_auditor module not yet merged")
+def test_cli_audit_sarif_format(capsys):
+    """crossfire audit samples/cuda/06_custom_reduce.cu --format sarif emits valid SARIF 2.1.0."""
+    rc = main(["audit", str(SAMPLE_REDUCE), "--format", "sarif", "--fail-on", "none"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    sarif = json.loads(captured.out)
+    assert sarif["version"] == "2.1.0"
+    assert len(sarif["runs"]) >= 1
+    assert len(sarif["runs"][0]["results"]) >= 1
+
+
+@pytest.mark.skipif(not HAS_WAVE64_AUDITOR, reason="wave64_auditor module not yet merged")
+def test_cli_audit_fail_on_error_exits_nonzero():
+    """crossfire audit samples/cuda/06_custom_reduce.cu --fail-on error returns non-zero."""
+    rc = main(["audit", str(SAMPLE_REDUCE), "--fail-on", "error"])
+    assert rc != 0
+
+
+@pytest.mark.skipif(not HAS_WAVE64_AUDITOR, reason="wave64_auditor module not yet merged")
+def test_cli_audit_clean_file_exits_zero(tmp_path):
+    """crossfire audit on a clean CUDA kernel exits 0 under --fail-on error."""
+    clean_file = tmp_path / "clean_kernel.cu"
+    clean_file.write_text(CLEAN_CUDA_SOURCE, encoding="utf-8")
+    rc = main(["audit", str(clean_file), "--fail-on", "error"])
+    assert rc == 0
+
+
+@pytest.mark.skipif(not HAS_WAVE64_AUDITOR, reason="wave64_auditor module not yet merged")
+def test_cli_audit_output_file(tmp_path):
+    """crossfire audit --output writes report to disk."""
+    out_file = tmp_path / "audit.json"
+    rc = main(
+        [
+            "audit",
+            str(SAMPLE_REDUCE),
+            "--format",
+            "json",
+            "--output",
+            str(out_file),
+            "--fail-on",
+            "none",
+        ]
+    )
+    assert rc == 0
+    assert out_file.is_file()
+    data = json.loads(out_file.read_text(encoding="utf-8"))
+    findings = data["findings"] if isinstance(data, dict) and "findings" in data else data
+    assert len(findings) >= 1
+
+
+def test_cli_port_no_sandbox_auto_writes_hip(tmp_path, capsys):
+    """crossfire port --no-sandbox translates sample CUDA to a .hip file."""
+    out_hip = tmp_path / "vector_add.hip"
+    rc = main(
+        [
+            "port",
+            str(SAMPLE_VECTOR_ADD),
+            "--provider",
+            "auto",
+            "--no-sandbox",
+            "--output",
+            str(out_hip),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert out_hip.is_file()
+    hip_text = out_hip.read_text(encoding="utf-8")
+    assert "hip" in hip_text.lower()
+    summary = json.loads(captured.out)
+    assert summary["output"] == str(out_hip)
+
+
+def test_cli_port_with_provider_registry(tmp_path, monkeypatch, capsys):
+    """crossfire port --provider <name> --no-sandbox delegates to ProviderRegistry."""
+
+    class FakeClient:
+        async def translate(self, cuda_source, rag_context="", error_feedback=None):
+            return ModelResponse(
+                code="#include <hip/hip_runtime.h>\n// fake ported\n",
+                tokens_used=42,
+                cost_usd=0.001,
+                used_stub=False,
+                model_name="claude-sonnet-test",
+            )
+
+    class FakeRegistry:
+        def get_client(self, provider="auto"):
+            assert provider == "anthropic"
+            return FakeClient()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "app.models.registry",
+        SimpleNamespace(ProviderRegistry=FakeRegistry),
+    )
+
+    out_hip = tmp_path / "ported.hip"
+    rc = main(
+        [
+            "port",
+            str(SAMPLE_VECTOR_ADD),
+            "--provider",
+            "anthropic",
+            "--no-sandbox",
+            "--output",
+            str(out_hip),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "fake ported" in out_hip.read_text(encoding="utf-8")
+    summary = json.loads(captured.out)
+    assert summary["provider"] == "anthropic"
+    assert summary["tokens_used"] == 42
+
+
+def test_cli_verify_success_and_failure(tmp_path, monkeypatch, capsys):
+    """crossfire verify exits 0 when compile/run/diff pass and 1 on failure."""
+    hip_file = tmp_path / "kernel.hip"
+    hip_file.write_text("#include <hip/hip_runtime.h>\nint main() { return 0; }\n", encoding="utf-8")
+    baseline_file = tmp_path / "baseline.json"
+    baseline_file.write_text(json.dumps({"sum": 10.0}), encoding="utf-8")
+
+    class PassingSandbox:
+        def is_available(self):
+            return True
+
+        def is_direct_mode(self):
+            return False
+
+        async def compile(self, hip_source, filename="translated.hip"):
+            return CompileResult(success=True, binary_path=str(tmp_path / "bin"), compile_time_ms=10)
+
+        async def run(self, binary_path, inputs, timeout=None):
+            return RunResult(success=True, outputs={"sum": 10.0}, runtime_ms=5, exit_code=0)
+
+        def diff(self, actual, baseline, threshold=1e-5, baseline_source="analytical"):
+            return DiffResult(success=True, max_abs_error=0.0, mse=0.0, threshold=threshold)
+
+        def _cleanup_files(self, *paths):
+            pass
+
+    monkeypatch.setattr("app.sandbox.compiler.SandboxClient", PassingSandbox)
+    rc = main(["verify", str(hip_file), "--baseline", str(baseline_file), "--arch", "gfx942"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    payload = json.loads(captured.out)
+    assert payload["success"] is True
+    assert payload["arch"] == "gfx942"
+
+    class FailingSandbox(PassingSandbox):
+        async def compile(self, hip_source, filename="translated.hip"):
+            return CompileResult(success=False, errors="syntax error", compile_time_ms=5)
+
+    monkeypatch.setattr("app.sandbox.compiler.SandboxClient", FailingSandbox)
+    rc_fail = main(["verify", str(hip_file), "--baseline", str(baseline_file)])
+    assert rc_fail == 1
+
+
+def test_cli_serve_invokes_uvicorn(monkeypatch):
+    """crossfire serve launches uvicorn for app.main:app with host and port."""
+    calls: list[tuple[str, str, int]] = []
+
+    def fake_run(app_target: str, host: str, port: int):
+        calls.append((app_target, host, port))
+
+    monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=fake_run))
+    rc = main(["serve", "--host", "0.0.0.0", "--port", "9100"])
+    assert rc == 0
+    assert calls == [("app.main:app", "0.0.0.0", 9100)]
