@@ -51,7 +51,7 @@ def _init_tree_sitter():
 KERNEL_PATTERN = re.compile(r"__global__\s+\w+\s+(\w+)\s*\(", re.MULTILINE)
 SHARED_MEMORY_PATTERN = re.compile(r"__shared__\s+", re.MULTILINE)
 WARP_SHUFFLE_PATTERN = re.compile(r"__shfl_(?:down|up|xor|idx)_sync\s*\(", re.MULTILINE)
-WARP_REDUCE_PATTERN = re.compile(r"__(?:any|all|ballot)_sync\s*\(", re.MULTILINE)
+WARP_REDUCE_PATTERN = re.compile(r"(?:__(?:any|all|ballot)_sync|__activemask)\s*\(", re.MULTILINE)
 
 CUBLAS_PATTERN = re.compile(
     r"\bcublas(?:Handle_t|Create|Destroy|Sgemm|Dgemm|Gemv|Gemm|Axpy|Copy|Scal|SetMatrix|GetMatrix|SetVector|GetVector)\b",
@@ -83,6 +83,102 @@ INCLUDE_PATTERN = re.compile(r'#\s*include\s+["<]([^>"]+)[>"]', re.MULTILINE)
 
 
 # ============================================================
+# Comment / string stripping for regex fallback
+# ============================================================
+
+_SKIP_AST_TYPES = frozenset({
+    "comment",
+    "string_literal",
+    "raw_string_literal",
+    "char_literal",
+})
+
+_WARP_PRIMITIVE_NAMES = frozenset({
+    "__any_sync",
+    "__all_sync",
+    "__ballot_sync",
+    "__activemask",
+})
+
+
+def _strip_cpp_comments_and_strings(source: str) -> str:
+    """Replace C/C++ comments and string/char literals with spaces, preserving newlines."""
+    out: list[str] = []
+    n = len(source)
+    i = 0
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+
+        # Line comment
+        if ch == "/" and nxt == "/":
+            out.append("  ")
+            i += 2
+            while i < n and source[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+
+        # Block comment
+        if ch == "/" and nxt == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if source[i] == "\n" else " ")
+                i += 1
+            continue
+
+        # C++11 raw string literal R"delim(...)delim"
+        if ch == "R" and nxt == '"':
+            j = i + 2
+            while j < n and source[j] not in ("(", "\\", "\n", " "):
+                j += 1
+            if j < n and source[j] == "(":
+                delim = source[i + 2 : j]
+                end_marker = ")" + delim + '"'
+                out.extend(" " for _ in range(j - i + 1))
+                i = j + 1
+                while i < n:
+                    if source.startswith(end_marker, i):
+                        out.extend(" " for _ in end_marker)
+                        i += len(end_marker)
+                        break
+                    out.append("\n" if source[i] == "\n" else " ")
+                    i += 1
+                continue
+
+        # Normal string or char literal
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(" ")
+            i += 1
+            while i < n:
+                c = source[i]
+                if c == "\\":
+                    out.append(" ")
+                    if i + 1 < n:
+                        out.append("\n" if source[i + 1] == "\n" else " ")
+                        i += 2
+                    else:
+                        i += 1
+                    continue
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+                if c == quote:
+                    break
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+# ============================================================
 # Tree-sitter AST analysis
 # ============================================================
 
@@ -110,36 +206,72 @@ def _analyze_with_tree_sitter(source: str) -> dict:
     }
 
     try:
-        tree = _ts_parser.parse(source.encode("utf-8"))
+        source_bytes = source.encode("utf-8")
+        tree = _ts_parser.parse(source_bytes)
         root = tree.root_node
 
+        def _node_text(node) -> str:
+            return source_bytes[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+        def _has_token(node, predicate) -> bool:
+            if node.type in _SKIP_AST_TYPES:
+                return False
+            if node.child_count == 0:
+                return predicate(_node_text(node))
+            return any(_has_token(child, predicate) for child in node.children)
+
+        def _find_func_declarator(node):
+            for child in node.children:
+                if child.type == "function_declarator":
+                    return child
+                if child.type in ("pointer_declarator", "reference_declarator"):
+                    nested = _find_func_declarator(child)
+                    if nested is not None:
+                        return nested
+            return None
+
         def visit(node):
+            if node.type in _SKIP_AST_TYPES:
+                return
+
             # Function definitions
             if node.type == "function_definition":
-                for child in node.children:
-                    if child.type == "function_declarator":
-                        for decl in child.children:
-                            if decl.type == "identifier":
-                                name = source[decl.start_byte:decl.end_byte]
-                                result["function_names"].append(name)
+                decl_node = _find_func_declarator(node)
+                if decl_node is not None:
+                    for decl in decl_node.children:
+                        if decl.type in ("identifier", "field_identifier", "qualified_identifier"):
+                            result["function_names"].append(_node_text(decl))
+                            break
 
-                # Check for __global__ qualifier
-                func_text = source[node.start_byte:node.end_byte]
-                if "__global__" in func_text:
+                # Check for __global__ qualifier in function header (never inside body/comments/strings)
+                has_global = any(
+                    _has_token(child, lambda tok: tok == "__global__")
+                    for child in node.children
+                    if child.type != "compound_statement"
+                )
+                if not has_global and node.prev_named_sibling is not None:
+                    prev = node.prev_named_sibling
+                    if prev.type in ("declaration", "ERROR") and (
+                        _has_token(prev, lambda tok: tok == "__global__")
+                        and _has_token(prev, lambda tok: tok == "__launch_bounds__")
+                    ):
+                        has_global = True
+                if has_global:
                     result["kernel_count"] += 1
-
-                # Check for shared memory and warp primitives inside function body
-                if "__shared__" in func_text:
-                    result["has_shared_memory"] = True
-                if "__shfl_" in func_text or "__any_sync" in func_text or "__all_sync" in func_text:
-                    result["has_warp_primitives"] = True
 
             # Call expressions
             elif node.type == "call_expression":
                 for child in node.children:
                     if child.type == "identifier":
-                        name = source[child.start_byte:child.end_byte]
-                        result["call_expressions"].append(name)
+                        result["call_expressions"].append(_node_text(child))
+
+            # Leaf tokens (outside comments/strings) for shared memory & warp primitives
+            if node.child_count == 0:
+                tok = _node_text(node)
+                if tok == "__shared__":
+                    result["has_shared_memory"] = True
+                elif tok.startswith("__shfl_") or tok in _WARP_PRIMITIVE_NAMES:
+                    result["has_warp_primitives"] = True
 
             # Recurse
             for child in node.children:
@@ -270,23 +402,24 @@ class CudaAnalyzer:
 
         # Detect patterns (use tree-sitter data where available, regex as backup)
         patterns: list[TranslationPattern] = []
+        use_ts = bool(ts_result)
 
-        kernel_count = ts_result.get("kernel_count") if ts_result else 0
-        if kernel_count == 0:
-            # Regex fallback
-            kernel_count = len(list(KERNEL_PATTERN.finditer(source)))
+        if use_ts:
+            kernel_count = ts_result["kernel_count"]
+            has_shared_memory = ts_result["has_shared_memory"]
+            has_warp_primitives = ts_result["has_warp_primitives"]
+        else:
+            stripped = _strip_cpp_comments_and_strings(source)
+            kernel_count = len(list(KERNEL_PATTERN.finditer(stripped)))
+            has_shared_memory = bool(SHARED_MEMORY_PATTERN.search(stripped))
+            has_warp_primitives = bool(
+                WARP_SHUFFLE_PATTERN.search(stripped) or WARP_REDUCE_PATTERN.search(stripped)
+            )
+
         if kernel_count > 0:
             patterns.append(TranslationPattern.KERNEL)
-
-        has_shared_memory = ts_result.get("has_shared_memory") if ts_result else False
-        if not has_shared_memory and SHARED_MEMORY_PATTERN.search(source):
-            has_shared_memory = True
         if has_shared_memory:
             patterns.append(TranslationPattern.SHARED_MEMORY)
-
-        has_warp_primitives = ts_result.get("has_warp_primitives") if ts_result else False
-        if not has_warp_primitives and (WARP_SHUFFLE_PATTERN.search(source) or WARP_REDUCE_PATTERN.search(source)):
-            has_warp_primitives = True
         if has_warp_primitives:
             patterns.append(TranslationPattern.WARP_SHUFFLE)
 

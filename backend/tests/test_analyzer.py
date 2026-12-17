@@ -182,6 +182,29 @@ class TestCudaAnalyzer:
         assert "cuda_runtime.h" not in result.file_dependencies
         assert "cublas_v2.h" not in result.file_dependencies
 
+    def test_ballot_sync_and_activemask_detected(self):
+        from app.schemas import TranslationPattern
+        src = """
+        __global__ void ballot_kernel(int* out, int n) {
+            uint64_t mask = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, threadIdx.x < n);
+            if (threadIdx.x == 0) out[0] = (int)mask;
+        }
+        """
+        result = analyze_cuda(src)
+        assert result.has_warp_primitives is True
+        assert TranslationPattern.WARP_SHUFFLE in result.patterns
+
+    def test_ignores_global_in_comments_and_strings(self):
+        src = """
+        // __global__ void comment_kernel(float* x) {}
+        /* __global__ void block_comment_kernel(float* x) {} */
+        void host_fn() {
+            const char* doc = "__global__ void string_kernel(float* x) {}";
+        }
+        """
+        result = analyze_cuda(src)
+        assert result.kernel_count == 0
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
