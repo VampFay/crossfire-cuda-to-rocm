@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from pathlib import Path
 
 from loguru import logger
 from openai import (
@@ -34,85 +33,29 @@ from tenacity import (
 
 from app.config import settings
 from app.models.base import BaseModelClient, ModelResponse
-
-PROMPTS_DIR = Path(__file__).parent.parent.parent / "prompts"
+from app.models.openai_compat_client import (
+    PROMPTS_DIR,
+    build_translation_messages,
+    compute_output_token_budget,
+    context_window_for_model,
+    extract_code_block,
+    load_prompt,
+)
 
 
 def _load_prompt(name: str) -> str:
     """Load a prompt file. Raises FileNotFoundError if missing — empty prompts are bugs."""
-    path = PROMPTS_DIR / name
-    if not path.exists():
-        raise FileNotFoundError(f"Prompt file missing: {path}")
-    return path.read_text()
+    return load_prompt(name, required=True)
 
 
-def context_window_for_model(model: str) -> int:
-    """Return the context window size (in tokens) for a model name."""
-    lower = model.lower()
-    if "deepseek" in lower:
-        return 16384
-    return 8192
-
-
-def build_translation_messages(
-    model: str,
-    system_prompt: str,
-    cuda_source: str,
-    rag_context: str = "",
-    error_feedback: str | None = None,
-) -> list[dict[str, str]]:
-    """Build chat messages for translation, substituting templates and merging Gemma system role."""
-    system = system_prompt.replace("{{RAG_CONTEXT}}", rag_context).replace(
-        "{{ERROR_FEEDBACK}}", error_feedback or ""
-    )
-    user = f"Translate this CUDA code to ROCm/HIP:\n\n```cuda\n{cuda_source}\n```"
-    if error_feedback:
-        user += f"\n\nPrevious attempt failed. Fix these issues:\n```\n{error_feedback}\n```"
-
-    if "gemma" in model.lower():
-        merged_user = f"{system}\n\n---\n\n{user}" if system else user
-        return [{"role": "user", "content": merged_user}]
-
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
-
-
-def compute_output_token_budget(
-    messages: list[dict[str, str]],
-    requested_max_tokens: int,
-    model: str = "",
-    context_window: int | None = None,
-    min_output_tokens: int = 256,
-    safety_margin: int = 100,
-) -> int:
-    """Calculate max output tokens dynamically so input + output fit within the context window."""
-    window = context_window or context_window_for_model(model)
-    input_chars = sum(len(m.get("content", "")) for m in messages)
-    estimated_input_tokens = input_chars // 4
-    max_output = min(requested_max_tokens, window - estimated_input_tokens - safety_margin)
-    return max(max_output, min_output_tokens)
-
-
-_CPP_FENCE_RE = re.compile(
-    r"```(?:cpp|hip|cuda|c\+\+|cpp17|hip-cpp|rocm|c)\s*\n(.*?)```",
-    re.DOTALL | re.IGNORECASE,
-)
-_ANY_FENCE_RE = re.compile(r"```[A-Za-z0-9_+-]*\s*\n(.*?)```", re.DOTALL)
-
-
-def extract_code_block(content: str) -> str:
-    """Extract the largest C++/HIP fenced code block from model output."""
-    cpp_matches = [m.strip() for m in _CPP_FENCE_RE.findall(content) if m.strip()]
-    if cpp_matches:
-        return max(cpp_matches, key=len)
-
-    any_matches = [m.strip() for m in _ANY_FENCE_RE.findall(content) if m.strip()]
-    if any_matches:
-        return max(any_matches, key=len)
-
-    return content.strip()
+__all__ = [
+    "PROMPTS_DIR",
+    "VLLMClient",
+    "build_translation_messages",
+    "compute_output_token_budget",
+    "context_window_for_model",
+    "extract_code_block",
+]
 
 
 class VLLMClient(BaseModelClient):
