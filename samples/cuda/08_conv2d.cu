@@ -108,13 +108,18 @@ int main() {
 
     float sum = 0.0f;
     for (int i = 0; i < out_n * out_c * out_h * out_w; i++) sum += host_output[i];
-    printf("Output sum: %f (expected: %f)\n", sum, 9.0f * out_n * out_c * out_h * out_w);
+    // 8x8 input of 1s, 3x3 filter of 1s, pad=1, stride=1:
+    // 4 corners * 4 + 24 edges * 6 + 36 interior * 9 = 484.0
+    float expected = (float)((out_h - 2) * (out_w - 2) * 9
+                             + 2 * ((out_h - 2) + (out_w - 2)) * 6
+                             + 4 * 4);
+    printf("Output sum: %f (expected: %f)\n", sum, expected);
 
-    float err = fabsf(sum - 9.0f * out_n * out_c * out_h * out_w);
+    float err = fabsf(sum - expected);
 
     printf("===OUTPUT_BEGIN===\n");
     printf("{\"output_sum\": %f, \"expected\": %f, \"max_error\": %e, \"status\": \"%s\"}\n",
-           sum, 9.0f * out_n * out_c * out_h * out_w, err,
+           sum, expected, err,
            err < 1e-3 ? "pass" : "fail");
     printf("===OUTPUT_END===\n");
 

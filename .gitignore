@@ -97,6 +97,7 @@ skills/
 
 # Runtime data (not source code)
 backend/data/translation_memory.db
+src/data/translation_memory.db
 backend/data/agent_checkpoints.db
 *.sqlite
 *.sqlite3

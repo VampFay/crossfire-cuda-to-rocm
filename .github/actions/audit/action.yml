@@ -1,0 +1,183 @@
+name: "Crossfire Wave64 & ROCm Audit"
+description: "Audit CUDA (.cu/.cuh) files for AMD Wave64 and ROCm portability hazards with zero GPU required."
+
+inputs:
+  path:
+    description: "File or directory to audit. When omitted, audits changed .cu/.cuh files in the PR or commit."
+    required: false
+    default: ""
+  fail-on:
+    description: "Minimum severity to fail the check (error, warning, none)."
+    required: false
+    default: "error"
+  sarif-file:
+    description: "Optional output path for SARIF 2.1.0 report (for github/codeql-action/upload-sarif)."
+    required: false
+    default: ""
+  python-version:
+    description: "Python version to install."
+    required: false
+    default: "3.11"
+  install-from:
+    description: "Optional pip package/path override (defaults to local crossfire-rocm repo if present, else crossfire-rocm)."
+    required: false
+    default: ""
+
+outputs:
+  sarif-file:
+    description: "Path to the written SARIF file, if requested and generated."
+    value: ${{ steps.audit.outputs.sarif-file }}
+  findings-count:
+    description: "Total number of findings reported by crossfire audit."
+    value: ${{ steps.audit.outputs.findings-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install crossfire-rocm
+      shell: bash
+      env:
+        INPUT_INSTALL_FROM: ${{ inputs.install-from }}
+      run: |
+        set -euo pipefail
+        if [ -n "$INPUT_INSTALL_FROM" ]; then
+          python -m pip install --no-cache-dir "$INPUT_INSTALL_FROM"
+        elif [ -f "pyproject.toml" ] && grep -q 'name = "crossfire-rocm"' pyproject.toml; then
+          python -m pip install --no-cache-dir .
+        else
+          python -m pip install --no-cache-dir crossfire-rocm
+        fi
+
+    - name: Run Crossfire Wave64 audit
+      id: audit
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+        BEFORE_SHA: ${{ github.event.before }}
+        CURRENT_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+
+        declare -a TARGETS=()
+        if [ -n "$INPUT_PATH" ]; then
+          TARGETS=("$INPUT_PATH")
+        else
+          CHANGED=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF" 2>/dev/null || true
+            CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- '*.cu' '*.cuh' 2>/dev/null || true)
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "${BEFORE_SHA}..${CURRENT_SHA}" -- '*.cu' '*.cuh' 2>/dev/null || true)
+          fi
+
+          if [ -z "$CHANGED" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB HEAD~1 HEAD -- '*.cu' '*.cuh' 2>/dev/null || true)
+          fi
+
+          while IFS= read -r file; do
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              TARGETS+=("$file")
+            fi
+          done <<< "$CHANGED"
+        fi
+
+        if [ ${#TARGETS[@]} -eq 0 ]; then
+          echo "No changed .cu/.cuh files to audit."
+          echo "findings-count=0" >> "$GITHUB_OUTPUT"
+          echo "sarif-file=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        JSON_REPORT=$(mktemp)
+        trap 'rm -f "$JSON_REPORT"' EXIT
+
+        crossfire audit "${TARGETS[@]}" --format json --output "$JSON_REPORT" --fail-on none
+
+        if [ -n "$INPUT_SARIF_FILE" ]; then
+          crossfire audit "${TARGETS[@]}" --format sarif --output "$INPUT_SARIF_FILE" --fail-on none
+          echo "sarif-file=$INPUT_SARIF_FILE" >> "$GITHUB_OUTPUT"
+        else
+          echo "sarif-file=" >> "$GITHUB_OUTPUT"
+        fi
+
+        JSON_REPORT_PATH="$JSON_REPORT" python - <<'PY'
+        import json
+        import os
+        import sys
+
+        report_path = os.environ["JSON_REPORT_PATH"]
+        fail_on = os.environ.get("INPUT_FAIL_ON", "error").lower()
+        gh_output = os.environ.get("GITHUB_OUTPUT")
+
+        with open(report_path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+
+        findings = raw.get("findings", []) if isinstance(raw, dict) else raw
+        if not isinstance(findings, list):
+            findings = []
+
+        if gh_output:
+            with open(gh_output, "a", encoding="utf-8") as out:
+                out.write(f"findings-count={len(findings)}\n")
+
+        def esc_prop(val: str) -> str:
+            return (
+                val.replace("%", "%25")
+                .replace("\r", "%0D")
+                .replace("\n", "%0A")
+                .replace(":", "%3A")
+                .replace(",", "%2C")
+            )
+
+        def esc_msg(val: str) -> str:
+            return val.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+        error_count = 0
+        warning_count = 0
+
+        for item in findings:
+            severity = str(item.get("severity", "warning")).lower()
+            if severity == "error":
+                level = "error"
+                error_count += 1
+            elif severity == "warning":
+                level = "warning"
+                warning_count += 1
+            else:
+                level = "notice"
+
+            props = []
+            file_path = item.get("file")
+            if file_path:
+                props.append(f"file={esc_prop(str(file_path))}")
+            line = item.get("line")
+            if line:
+                props.append(f"line={int(line)}")
+            col = item.get("column")
+            if col:
+                props.append(f"col={int(col)}")
+            rule_id = item.get("rule_id")
+            if rule_id:
+                props.append(f"title={esc_prop(str(rule_id))}")
+
+            message = str(item.get("message", "")).strip()
+            suggestion = str(item.get("suggestion", "")).strip()
+            full_msg = f"{message} Suggestion: {suggestion}" if suggestion else message
+
+            prop_str = f" {','.join(props)}" if props else ""
+            print(f"::{level}{prop_str}::{esc_msg(full_msg)}")
+
+        if fail_on == "error" and error_count > 0:
+            sys.exit(1)
+        if fail_on == "warning" and (error_count > 0 or warning_count > 0):
+            sys.exit(1)
+        PY

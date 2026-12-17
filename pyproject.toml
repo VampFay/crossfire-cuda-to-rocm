@@ -1,0 +1,86 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crossfire-rocm"
+version = "1.0.0"
+description = "Zero-GPU CUDA-to-ROCm Wave64 static auditor, multi-provider LLM repair agent, and isolated ROCm sandbox"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [
+    { name = "Fay", email = "vampfay@users.noreply.github.com" },
+]
+keywords = ["cuda", "rocm", "hip", "amd", "wave64", "gpu"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Compilers",
+    "Topic :: System :: Hardware",
+]
+dependencies = [
+    "pydantic>=2.10.4",
+    "pydantic-settings>=2.7.1",
+    "httpx>=0.28.1",
+    "openai>=1.58.1",
+    "tenacity>=9.0.0",
+    "langgraph>=0.2.68",
+    "tree-sitter>=0.23.2",
+    "tree-sitter-cpp>=0.23.0",
+    "numpy>=2.2.1",
+    "loguru>=0.7.3",
+]
+
+[project.urls]
+Homepage = "https://github.com/VampFay/crossfire-cuda-to-rocm"
+Repository = "https://github.com/VampFay/crossfire-cuda-to-rocm"
+Issues = "https://github.com/VampFay/crossfire-cuda-to-rocm/issues"
+
+[project.scripts]
+crossfire = "crossfire.cli:main"
+
+[project.optional-dependencies]
+server = [
+    "fastapi>=0.115.6",
+    "uvicorn[standard]>=0.34.0",
+    "websockets>=14.1",
+    "redis>=5.2.1",
+    "rq>=2.0.0",
+]
+rag = [
+    "chromadb>=0.5.23",
+    "sentence-transformers>=3.3.1",
+]
+dev = [
+    "fastapi>=0.115.6",
+    "uvicorn>=0.34.0",
+    "websockets>=14.1",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.9.0",
+]
+all = [
+    "crossfire-rocm[server,rag,dev]",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["crossfire*"]
+
+[tool.setuptools.package-data]
+crossfire = ["ui/*.html", "prompts/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py311"

@@ -35,7 +35,7 @@ __global__ void flash_attention_kernel(
     __syncthreads();
 
     float max_score = -INFINITY;
-    float scores[BLOCK];
+    float scores[SEQ];
 
     // Compute attention scores
     for (int k_row = 0; k_row < seq; k_row++) {
@@ -51,7 +51,7 @@ __global__ void flash_attention_kernel(
             score += s_Q[tx][d] * s_K[tx][d];
         }
         score /= sqrtf((float)dim);
-        scores[k_row % BLOCK] = score;
+        scores[k_row] = score;
         if (score > max_score) max_score = score;
         __syncthreads();
     }
@@ -59,14 +59,14 @@ __global__ void flash_attention_kernel(
     // Online softmax
     float sum_exp = 0.0f;
     for (int k_row = 0; k_row < seq; k_row++) {
-        scores[k_row % BLOCK] = expf(scores[k_row % BLOCK] - max_score);
-        sum_exp += scores[k_row % BLOCK];
+        scores[k_row] = expf(scores[k_row] - max_score);
+        sum_exp += scores[k_row];
     }
 
     // Compute weighted sum of V
     float output[BLOCK] = {0.0f};
     for (int k_row = 0; k_row < seq; k_row++) {
-        float weight = scores[k_row % BLOCK] / sum_exp;
+        float weight = scores[k_row] / sum_exp;
         for (int d = 0; d < dim; d++) {
             output[d] += weight * V[k_row * dim + d];
         }
@@ -86,11 +86,11 @@ int main() {
     float* host_V = (float*)malloc(q_size);
     float* host_O = (float*)malloc(q_size);
 
-    // Initialize with simple values
+    // Initialize with deterministic non-constant seeded values
     for (int i = 0; i < SEQ * DIM; i++) {
-        host_Q[i] = 0.1f;
-        host_K[i] = 0.1f;
-        host_V[i] = 1.0f;
+        host_Q[i] = 0.05f * (float)(((i * 7 + 3) % 19) - 9);
+        host_K[i] = 0.05f * (float)(((i * 11 + 5) % 17) - 8);
+        host_V[i] = 0.1f * (float)(((i * 13 + 1) % 23) + 1);
     }
 
     cudaMalloc(&Q, q_size);

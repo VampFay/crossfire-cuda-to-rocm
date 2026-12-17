@@ -8,7 +8,7 @@ FROM rocm/pytorch:rocm7.2.3_ubuntu24.04_py3.11_pytorch_3.0
 
 LABEL org.opencontainers.image.title="Crossfire"
 LABEL org.opencontainers.image.description="Autonomous CUDA-to-ROCm Translation Agent"
-LABEL org.opencontainers.image.source="https://github.com/VampFay/CROSSFIRE_AMD-DEV-HACKATHON-ACT_2"
+LABEL org.opencontainers.image.source="https://github.com/VampFay/crossfire-cuda-to-rocm"
 LABEL org.opencontainers.image.licenses="MIT"
 
 # ---- System dependencies ----
@@ -27,14 +27,21 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # ---- Application code ----
-COPY backend/ ./backend/
+COPY src/ ./src/
 COPY samples/ ./samples/
 
-WORKDIR /app/backend
+WORKDIR /app
+
+# ---- Non-root user ----
+RUN groupadd --gid 10001 crossfire && \
+    useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash crossfire && \
+    chown -R crossfire:crossfire /app
+
+USER crossfire
 
 # ---- Environment ----
 # MI300X is gfx942 — NO HSA_OVERRIDE_GFX_VERSION needed (that's for MI100/MI200)
-ENV PYTHONPATH=/app/backend \
+ENV PYTHONPATH=/app/src \
     PYTORCH_ROCM_ARCH=gfx942 \
     PYTHONUNBUFFERED=1
 
@@ -44,4 +51,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["uvicorn", "crossfire.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
