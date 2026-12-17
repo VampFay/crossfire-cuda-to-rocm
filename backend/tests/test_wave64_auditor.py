@@ -461,10 +461,53 @@ class TestFalsePositiveElimination:
             "    (void)m; (void)lane_val; (void)full_ok;\n"
             "}\n"
         )
-        findings = audit_source(src, "ignored.cu")
+        findings = audit_source(ignored_src := src, "ignored.cu")
         assert len(findings) == 1
         assert findings[0].rule_id == "CF-W64-002"
         assert findings[0].line == 3
+        del ignored_src
+
+    def test_fp_device_non_warp_bitmath_and_guarded_ternary_not_flagged(self):
+        src = (
+            "__global__ void conv(int width, int height, int stride_bytes, unsigned qh) {\n"
+            "    int w = (width & 31);\n"
+            "    int h = (height >> 5);\n"
+            "    int qs1 = (qh >> 5) & 0x00001000;\n"
+            "    if (stride_bytes % 32 != 0) {}\n"
+            "    (void)w; (void)h; (void)qs1;\n"
+            "}\n"
+            "__device__ int subwarp_guarded(int lane, int warp_size) {\n"
+            "    int sub = warp_size > 32 ? lane / 32 : 0;\n"
+            "    int slane = warp_size > 32 ? lane % 32 : lane;\n"
+            "    return sub + slane;\n"
+            "}\n"
+        )
+        assert [f for f in audit_source(src, "dev_fp.cu") if f.rule_id == "CF-W64-001"] == []
+
+    def test_fp_amdgpu_inline_asm_and_ggml_hip_guards(self):
+        src = (
+            "#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)\n"
+            "__device__ void nv_prefetch(const void *p) {\n"
+            '    asm volatile("prefetch.global.L2 [%0];" :: "l"(p));\n'
+            "}\n"
+            "#endif\n"
+            "__device__ void amd_dot(float &acc, int v, int u) {\n"
+            '    asm volatile("v_dot2_f32_f16 %0, %1, %2, %0" : "+v"(acc) : "v"(v), "v"(u));\n'
+            "}\n"
+        )
+        assert [f for f in audit_source(src, "amd_asm.cu") if f.rule_id == "CF-PTX-001"] == []
+
+    def test_no_duplicate_ast_and_regex_findings_on_same_line(self):
+        src = (
+            "__global__ void mma_and_ballot(int pred) {\n"
+            "    const unsigned int m = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, pred);\n"
+            '    asm("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0}, {%1};");\n'
+            "    (void)m;\n"
+            "}\n"
+        )
+        findings = audit_source(src, "dedup.cu")
+        assert len([f for f in findings if f.rule_id == "CF-W64-003"]) == 1
+        assert len([f for f in findings if f.rule_id == "CF-WMMA-001"]) == 1
 
 
 # ============================================================
@@ -522,6 +565,25 @@ class TestNewWave64AndDomainRules:
         )
         assert [f for f in audit_source(safe, "safe.cu") if f.rule_id == "CF-W64-005"] == []
 
+    def test_unmasked_ballot_cf_w64_003_and_cf_w64_005(self):
+        src_005 = "__device__ int count_unmasked(int p) {\n    return __popc(__ballot(p));\n}\n"
+        ids_005 = _rule_ids(audit_source(src_005, "ballot005.cu"))
+        assert "CF-W64-005" in ids_005
+
+        src_003 = "__device__ unsigned mask_unmasked(int p) {\n    uint32_t m = __ballot(p);\n    return m;\n}\n"
+        ids_003 = _rule_ids(audit_source(src_003, "ballot003.cu"))
+        assert "CF-W64-003" in ids_003
+
+        safe_src = (
+            "__device__ int safe_unmasked(int p) {\n"
+            "    unsigned long long m = __ballot(p);\n"
+            "    return __popcll(m);\n"
+            "}\n"
+        )
+        safe_ids = _rule_ids(audit_source(safe_src, "ballot_safe.cu"))
+        assert "CF-W64-003" not in safe_ids
+        assert "CF-W64-005" not in safe_ids
+
     def test_cf_w64_006_32bit_lane_bitshift(self):
         src = (
             "__global__ void shift_k(unsigned long long *out) {\n"
@@ -546,6 +608,16 @@ class TestNewWave64AndDomainRules:
             "}\n"
         )
         assert [f for f in audit_source(safe, "safe.cu") if f.rule_id == "CF-W64-006"] == []
+
+        typedef_cast = (
+            "__device__ uint64_t ok_mask(int lane) {\n"
+            "    return ((ggml_cuda_thread_mask_t)1 << lane);\n"
+            "}\n"
+        )
+        assert [f for f in audit_source(typedef_cast, "mask_t.cu") if f.rule_id == "CF-W64-006"] == []
+
+        explicit_u32 = "__device__ uint32_t bad_mask(int lane) {\n    return ((uint32_t)1 << lane);\n}\n"
+        assert len([f for f in audit_source(explicit_u32, "u32.cu") if f.rule_id == "CF-W64-006"]) == 1
 
     def test_cf_w64_007_partial_syncwarp(self):
         src = (
