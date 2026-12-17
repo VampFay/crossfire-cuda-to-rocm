@@ -84,9 +84,7 @@ def should_continue_after_diff(state: AgentState) -> str:
 # ============================================================
 
 def build_agent_graph():
-    """Build and compile the LangGraph state machine with checkpointing."""
-    from app.agents.checkpointer import get_checkpointer
-
+    """Build and compile the LangGraph state machine."""
     workflow = StateGraph(AgentState)
 
     workflow.add_node("analyze", analyze_node)
@@ -117,9 +115,6 @@ def build_agent_graph():
 
     workflow.add_edge("debug", "translate")
 
-    checkpointer = get_checkpointer()
-    if checkpointer is not None:
-        return workflow.compile(checkpointer=checkpointer)
     return workflow.compile()
 
 

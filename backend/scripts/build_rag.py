@@ -21,11 +21,8 @@ Requirements:
 from __future__ import annotations
 
 import argparse
-import json
-import re
 import sys
 from pathlib import Path
-from typing import List
 
 from loguru import logger
 
@@ -34,7 +31,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.config import settings
 from app.rag.retriever import RAGRetriever
-
 
 # ============================================================
 # Curated ROCm API reference chunks

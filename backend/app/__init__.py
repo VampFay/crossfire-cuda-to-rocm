@@ -5,4 +5,4 @@ Public package version. Source lives under ``backend/app``; see
 the live demo URL.
 """
 
-__version__ = "0.3.0"
+__version__ = "1.0.0"

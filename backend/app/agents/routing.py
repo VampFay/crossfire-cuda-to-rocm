@@ -50,9 +50,7 @@ class ModelRouter:
         construction time, so reusing a client across ``asyncio.run()`` calls
         raises "RuntimeError: Future attached to a different loop". Clearing
         the references here forces ``get_model()`` to build a fresh client
-        bound to the current job's event loop. We lose HTTP connection
-        pooling across jobs as a trade-off, which is acceptable for a
-        hackathon. Per-job token/cost tracking is handled by the caller,
+        bound to the current job's event loop. Per-job token/cost tracking is handled by the caller,
         which reads ``model.tokens_used`` after ``translate_node`` and
         accumulates it into the job's running total.
         """

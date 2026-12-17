@@ -2,7 +2,7 @@
 
 ## Video
 
-`crossfire_demo.mp4` — 60 seconds, 3420x2046
+The 60-second demo video (`crossfire_demo.mp4`, 3420x2046) is hosted on [GitHub Releases](https://github.com/VampFay/crossfire-cuda-to-rocm/releases).
 
 Shows CUDA code translated to ROCm and validated on AMD MI300X.
 
