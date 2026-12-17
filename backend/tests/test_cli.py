@@ -10,17 +10,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from app import __version__
-from app.cli import main
-from app.models.base import ModelResponse
-from app.schemas import CompileResult, DiffResult, RunResult
+
+from crossfire import __version__
+from crossfire.cli import main
+from crossfire.models.base import ModelResponse
+from crossfire.schemas import CompileResult, DiffResult, RunResult
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SAMPLE_REDUCE = REPO_ROOT / "samples" / "cuda" / "06_custom_reduce.cu"
 SAMPLE_VECTOR_ADD = REPO_ROOT / "samples" / "cuda" / "01_vector_add.cu"
 
 try:
-    import app.analyzers.wave64_auditor  # noqa: F401
+    import crossfire.analyzers.wave64_auditor  # noqa: F401
 
     HAS_WAVE64_AUDITOR = True
 except ImportError:
@@ -43,7 +44,7 @@ def test_pyproject_registers_crossfire_script():
     """pyproject.toml registers crossfire = app.cli:main under [project.scripts]."""
     pyproject_path = REPO_ROOT / "pyproject.toml"
     data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-    assert data["project"]["scripts"]["crossfire"] == "app.cli:main"
+    assert data["project"]["scripts"]["crossfire"] == "crossfire.cli:main"
 
 
 def test_cli_version_flag(capsys):
@@ -59,7 +60,7 @@ def test_cli_version_subprocess():
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO_ROOT / "backend")
     proc = subprocess.run(
-        [sys.executable, "-m", "app.cli", "--version"],
+        [sys.executable, "-m", "crossfire.cli", "--version"],
         capture_output=True,
         text=True,
         env=env,
@@ -185,7 +186,7 @@ def test_cli_port_with_provider_registry(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setitem(
         sys.modules,
-        "app.models.registry",
+        "crossfire.models.registry",
         SimpleNamespace(ProviderRegistry=FakeRegistry),
     )
 
@@ -235,7 +236,7 @@ def test_cli_verify_success_and_failure(tmp_path, monkeypatch, capsys):
         def _cleanup_files(self, *paths):
             pass
 
-    monkeypatch.setattr("app.sandbox.compiler.SandboxClient", PassingSandbox)
+    monkeypatch.setattr("crossfire.sandbox.compiler.SandboxClient", PassingSandbox)
     rc = main(["verify", str(hip_file), "--baseline", str(baseline_file), "--arch", "gfx942"])
     captured = capsys.readouterr()
     assert rc == 0
@@ -247,7 +248,7 @@ def test_cli_verify_success_and_failure(tmp_path, monkeypatch, capsys):
         async def compile(self, hip_source, filename="translated.hip"):
             return CompileResult(success=False, errors="syntax error", compile_time_ms=5)
 
-    monkeypatch.setattr("app.sandbox.compiler.SandboxClient", FailingSandbox)
+    monkeypatch.setattr("crossfire.sandbox.compiler.SandboxClient", FailingSandbox)
     rc_fail = main(["verify", str(hip_file), "--baseline", str(baseline_file)])
     assert rc_fail == 1
 
@@ -262,4 +263,4 @@ def test_cli_serve_invokes_uvicorn(monkeypatch):
     monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=fake_run))
     rc = main(["serve", "--host", "0.0.0.0", "--port", "9100"])
     assert rc == 0
-    assert calls == [("app.main:app", "0.0.0.0", 9100)]
+    assert calls == [("crossfire.main:app", "0.0.0.0", 9100)]

@@ -2,7 +2,8 @@
 Tests for the CUDA static analyzer.
 """
 import pytest
-from app.analyzers.cuda_analyzer import analyze_cuda
+
+from crossfire.analyzers.cuda_analyzer import analyze_cuda
 
 # ============================================================
 # Fixtures
@@ -116,34 +117,34 @@ class TestCudaAnalyzer:
 
     def test_cublas_detected(self):
         result = analyze_cuda(CUBLAS_CUDA)
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         assert TranslationPattern.CUBLAS in result.patterns
         assert any("cublas" in call for call in result.library_calls)
 
     def test_cudnn_detected(self):
         result = analyze_cuda(CUDNN_CUDA)
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         assert TranslationPattern.CUDNN in result.patterns
 
     def test_warp_shuffle_detected(self):
         result = analyze_cuda(WARP_SHUFFLE_CUDA)
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         assert TranslationPattern.WARP_SHUFFLE in result.patterns
         assert result.has_warp_primitives is True
 
     def test_thrust_detected(self):
         result = analyze_cuda(THRUST_CUDA)
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         assert TranslationPattern.THRUST in result.patterns
 
     def test_triton_detected(self):
         result = analyze_cuda(TRITON_CUDA)
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         assert TranslationPattern.TRITON in result.patterns
 
     def test_pytorch_extension_detected(self):
         result = analyze_cuda(PYTORCH_EXT_CUDA)
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         assert TranslationPattern.PYTORCH_EXTENSION in result.patterns
 
     def test_difficulty_in_range(self):
@@ -183,7 +184,7 @@ class TestCudaAnalyzer:
         assert "cublas_v2.h" not in result.file_dependencies
 
     def test_ballot_sync_and_activemask_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         src = """
         __global__ void ballot_kernel(int* out, int n) {
             uint64_t mask = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, threadIdx.x < n);

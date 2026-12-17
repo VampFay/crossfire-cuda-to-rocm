@@ -55,18 +55,18 @@ baselines:
 # ============================================================
 
 test:
-	cd backend && FIREWORKS_API_KEY=test ALLOW_STUB_FALLBACK=true ALLOW_STUB_SANDBOX=true python3 -m pytest tests/ -v
+	PYTHONPATH=src FIREWORKS_API_KEY=test ALLOW_STUB_FALLBACK=true ALLOW_STUB_SANDBOX=true python3 -m pytest backend/tests/ -v
 
 lint:
-	cd backend && ruff check app/ tests/ scripts/ || true
-	cd backend && mypy app/ --ignore-missing-imports || true
+	ruff check .
+	mypy src/crossfire/ --ignore-missing-imports || true
 
 # ============================================================
 # Development
 # ============================================================
 
 run:
-	cd backend && uvicorn app.main:app --reload --port 8000
+	PYTHONPATH=src uvicorn crossfire.main:app --reload --port 8000
 
 # ============================================================
 # Docker

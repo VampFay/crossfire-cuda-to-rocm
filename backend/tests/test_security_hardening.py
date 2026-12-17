@@ -10,19 +10,25 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from app.jobs.store import JobStore, get_job_store
-from app.main import app
-from app.memory.store import TranslationMemory, _normalize_source
-from app.middleware.basic_auth import BasicAuthMiddleware
-from app.middleware.rate_limit import RateLimitMiddleware
-from app.middleware.size_limit import RequestSizeLimitMiddleware
-from app.schemas import DiffResult, JobStatus, TranslationResult, VerificationLevel
-from app.utils import repo_cloner
-from app.ws import handler as ws_handler
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from loguru import logger
 from starlette.websockets import WebSocketDisconnect
+
+from crossfire.jobs.store import JobStore, get_job_store
+from crossfire.main import app
+from crossfire.memory.store import TranslationMemory, _normalize_source
+from crossfire.middleware.basic_auth import BasicAuthMiddleware
+from crossfire.middleware.rate_limit import RateLimitMiddleware
+from crossfire.middleware.size_limit import RequestSizeLimitMiddleware
+from crossfire.schemas import (
+    DiffResult,
+    JobStatus,
+    TranslationResult,
+    VerificationLevel,
+)
+from crossfire.utils import repo_cloner
+from crossfire.ws import handler as ws_handler
 
 
 def _clear_app_rate_limit_buckets() -> None:
@@ -179,9 +185,9 @@ class TestRepoClonerHardening:
             raise RuntimeError("boom internal secret")
 
         monkeypatch.setattr(repo_cloner, "fetch_repo_contents", fake_fetch)
-        monkeypatch.setattr("app.agents.graph.run_agent", failing_run_agent)
+        monkeypatch.setattr("crossfire.agents.graph.run_agent", failing_run_agent)
         # Force RQ failure path so inline run_agent runs
-        monkeypatch.setattr("app.config.settings.redis_url", "redis://127.0.0.1:1/0")
+        monkeypatch.setattr("crossfire.config.settings.redis_url", "redis://127.0.0.1:1/0")
 
         client = TestClient(app)
         resp = client.post(
@@ -295,7 +301,7 @@ class TestMiddlewareHardening:
         client = TestClient(mini)
 
         now = 1000.0
-        monkeypatch.setattr("app.middleware.rate_limit.time.time", lambda: now)
+        monkeypatch.setattr("crossfire.middleware.rate_limit.time.time", lambda: now)
         for ip in ("1.1.1.1", "1.1.1.2", "1.1.1.3", "1.1.1.4", "1.1.1.5"):
             assert client.get("/ping", headers={"X-Forwarded-For": ip}).status_code == 200
 
@@ -377,7 +383,7 @@ class TestMiddlewareHardening:
         assert stream_resp.status_code == 413
 
     def test_unhandled_exception_does_not_leak_internal_details(self) -> None:
-        from app.main import unhandled_exception_handler
+        from crossfire.main import unhandled_exception_handler
 
         dummy_request = SimpleNamespace(url="/boom")
         resp = asyncio.run(unhandled_exception_handler(dummy_request, RuntimeError("db password=123")))
@@ -496,7 +502,7 @@ class TestRouterHardening:
             "fastapi.BackgroundTasks.add_task",
             lambda self, func, *args, **kwargs: None,
         )
-        monkeypatch.setattr("app.config.settings.redis_url", "redis://127.0.0.1:1/0")
+        monkeypatch.setattr("crossfire.config.settings.redis_url", "redis://127.0.0.1:1/0")
 
         client = TestClient(app)
         resp = client.post(
@@ -691,7 +697,9 @@ class TestUIHardening:
     """Verify index.html removes dead code / duplicate cells, wires stats, and escapes XSS."""
 
     def test_ui_html_security_and_stats_wiring(self) -> None:
-        html_path = Path(__file__).resolve().parent.parent / "app" / "ui" / "index.html"
+        html_path = (
+            Path(__file__).resolve().parent.parent.parent / "src" / "crossfire" / "ui" / "index.html"
+        )
         html = html_path.read_text()
 
         assert "connectWS" not in html

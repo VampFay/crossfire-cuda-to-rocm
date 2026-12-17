@@ -27,10 +27,10 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # ---- Application code ----
-COPY backend/ ./backend/
+COPY src/ ./src/
 COPY samples/ ./samples/
 
-WORKDIR /app/backend
+WORKDIR /app
 
 # ---- Non-root user ----
 RUN groupadd --gid 10001 crossfire && \
@@ -41,7 +41,7 @@ USER crossfire
 
 # ---- Environment ----
 # MI300X is gfx942 — NO HSA_OVERRIDE_GFX_VERSION needed (that's for MI100/MI200)
-ENV PYTHONPATH=/app/backend \
+ENV PYTHONPATH=/app/src \
     PYTORCH_ROCM_ARCH=gfx942 \
     PYTHONUNBUFFERED=1
 
@@ -51,4 +51,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["uvicorn", "crossfire.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

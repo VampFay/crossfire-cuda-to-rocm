@@ -9,21 +9,22 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from app.agents.state import initial_state
-from app.exceptions import BudgetExceeded
-from app.models.base import ModelResponse
-from app.models.fireworks_client import FireworksClient
-from app.models.vllm_client import VLLMClient
-from app.schemas import (
+from openai import APIConnectionError
+from pydantic import ValidationError
+from tenacity import wait_none
+
+from crossfire.agents.state import initial_state
+from crossfire.exceptions import BudgetExceeded
+from crossfire.models.base import ModelResponse
+from crossfire.models.fireworks_client import FireworksClient
+from crossfire.models.vllm_client import VLLMClient
+from crossfire.schemas import (
     CompilerDiagnostic,
     CompileResult,
     JobBudget,
     JobStatsResponse,
     TranslateRequest,
 )
-from openai import APIConnectionError
-from pydantic import ValidationError
-from tenacity import wait_none
 
 
 class TestTranslateRequestContract:
@@ -202,7 +203,7 @@ class TestModelResponseContract:
     async def test_fireworks_concurrent_calls_isolated(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from app.config import settings
+        from crossfire.config import settings
 
         monkeypatch.setattr(settings, "fireworks_api_key", "fw-test-key")
         client = FireworksClient(model="accounts/fireworks/models/gemma2-27b-it")

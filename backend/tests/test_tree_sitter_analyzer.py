@@ -3,7 +3,8 @@ Tests for the tree-sitter enhanced CUDA analyzer.
 Verifies both tree-sitter and regex fallback modes work correctly.
 """
 import pytest
-from app.analyzers.cuda_analyzer import (
+
+from crossfire.analyzers.cuda_analyzer import (
     _analyze_with_tree_sitter,
     _extract_includes,
     _init_tree_sitter,
@@ -147,27 +148,27 @@ class TestCudaAnalyzerEnhanced:
         assert result.has_warp_primitives is True
 
     def test_cublas_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(CUBLAS_CALL, "cublas.cu")
         assert TranslationPattern.CUBLAS in result.patterns
 
     def test_cudnn_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(CUDNN_CALL, "cudnn.cu")
         assert TranslationPattern.CUDNN in result.patterns
 
     def test_thrust_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(THRUST_CODE, "thrust.cu")
         assert TranslationPattern.THRUST in result.patterns
 
     def test_triton_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(TRITON_CODE, "triton.py")
         assert TranslationPattern.TRITON in result.patterns
 
     def test_pytorch_ext_detected(self):
-        from app.schemas import TranslationPattern
+        from crossfire.schemas import TranslationPattern
         result = analyze_cuda(PYTORCH_EXT, "ext.cu")
         assert TranslationPattern.PYTORCH_EXTENSION in result.patterns
 
@@ -267,7 +268,7 @@ class TestTreeSitterUtf8AndAccuracy:
 
     def test_regex_fallback_with_utf8_and_comments(self, monkeypatch):
         """Regex fallback mode must also detect __ballot_sync and ignore comments/strings."""
-        import app.analyzers.cuda_analyzer as ca
+        import crossfire.analyzers.cuda_analyzer as ca
 
         monkeypatch.setattr(ca, "_analyze_with_tree_sitter", lambda _src: {})
         fake_src = '// __global__ void fake() {}\nconst char* s = "__global__ void s() {}";\n'

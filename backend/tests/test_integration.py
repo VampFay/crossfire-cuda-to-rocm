@@ -15,10 +15,11 @@ os.environ.setdefault("ALLOW_STUB_FALLBACK", "true")
 os.environ.setdefault("ALLOW_STUB_SANDBOX", "true")
 os.environ.setdefault("FIREWORKS_API_KEY", "test_key")
 
-from app.agents.graph import run_agent
-from app.main import app
-from app.schemas import CompileResult, JobStatus, RunResult, VerificationLevel
 from fastapi.testclient import TestClient
+
+from crossfire.agents.graph import run_agent
+from crossfire.main import app
+from crossfire.schemas import CompileResult, JobStatus, RunResult, VerificationLevel
 
 # ============================================================
 # Fixtures
@@ -110,10 +111,10 @@ class TestAgentLoop:
 
     @pytest.fixture(autouse=True)
     def _isolated_memory(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        from app.memory.store import TranslationMemory
+        from crossfire.memory.store import TranslationMemory
 
         mem = TranslationMemory(db_path=tmp_path / "test_memory.db")
-        monkeypatch.setattr("app.memory.store.get_memory", lambda: mem)
+        monkeypatch.setattr("crossfire.memory.store.get_memory", lambda: mem)
 
     @pytest.mark.asyncio
     async def test_agent_returns_result(self, sample_cuda_source):
@@ -138,7 +139,7 @@ class TestAgentLoop:
     @pytest.mark.asyncio
     async def test_agent_succeeds_with_mocked_sandbox(self, sample_cuda_source, monkeypatch):
         """Agent should return DONE and TEST_VERIFIED when sandbox compile/run match baseline."""
-        from app.sandbox.compiler import SandboxClient
+        from crossfire.sandbox.compiler import SandboxClient
 
         async def fake_compile(self, hip_source, filename="translated.hip", **kwargs):
             return CompileResult(success=True, binary_path="/tmp/fake_vector_add_bin")
@@ -222,7 +223,7 @@ class TestBaselineLoading:
     @pytest.mark.asyncio
     async def test_all_baselines_load(self):
         """All 20 samples should have loadable baselines."""
-        from app.agents.nodes import _load_baseline_inputs, _load_baseline_outputs
+        from crossfire.agents.nodes import _load_baseline_inputs, _load_baseline_outputs
 
         samples_dir = Path(__file__).parent.parent.parent / "samples" / "cuda"
         for cu_file in sorted(samples_dir.glob("*.cu")):
@@ -234,7 +235,7 @@ class TestBaselineLoading:
     @pytest.mark.asyncio
     async def test_baseline_outputs_have_status(self):
         """Each baseline output should have a 'status' field."""
-        from app.agents.nodes import _load_baseline_outputs
+        from crossfire.agents.nodes import _load_baseline_outputs
 
         samples_dir = Path(__file__).parent.parent.parent / "samples" / "cuda"
         for cu_file in sorted(samples_dir.glob("*.cu")):

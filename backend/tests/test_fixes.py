@@ -7,7 +7,8 @@ Verifies that:
 - Stub mode (when allowed) returns explicit failure, not fake success
 """
 import pytest
-from app.sandbox.compiler import SandboxClient
+
+from crossfire.sandbox.compiler import SandboxClient
 
 
 class TestSandboxStubBehavior:

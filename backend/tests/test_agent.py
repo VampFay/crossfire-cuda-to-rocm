@@ -2,10 +2,16 @@
 Tests for the agent routing logic.
 """
 import pytest
-from app.agents.routing import ModelRouter
-from app.config import settings
-from app.models import AnthropicClient, FireworksClient, OpenAICompatClient, VLLMClient
-from app.schemas import AnalysisResult, ModelChoice, TranslationPattern
+
+from crossfire.agents.routing import ModelRouter
+from crossfire.config import settings
+from crossfire.models import (
+    AnthropicClient,
+    FireworksClient,
+    OpenAICompatClient,
+    VLLMClient,
+)
+from crossfire.schemas import AnalysisResult, ModelChoice, TranslationPattern
 
 
 def make_analysis(
@@ -84,7 +90,7 @@ class TestModelRouter:
 
     def test_threshold_boundary(self):
         """At exactly threshold, goes REMOTE."""
-        from app.config import settings
+        from crossfire.config import settings
         analysis = make_analysis(difficulty=settings.agent_routing_threshold)
         router = ModelRouter()
         choice = router.route(analysis)
