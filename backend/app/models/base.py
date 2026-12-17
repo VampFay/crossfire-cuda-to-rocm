@@ -2,14 +2,22 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ModelResponse:
+    """Immutable response returned by a single model translation call."""
+
+    code: str
+    tokens_used: int = 0
+    cost_usd: float = 0.0
+    used_stub: bool = False
+    model_name: str = ""
 
 
 class BaseModelClient(ABC):
     """Abstract base class for LLM clients."""
-
-    def __init__(self):
-        self.tokens_used: int = 0
-        self.cost_usd: float = 0.0
 
     @abstractmethod
     async def translate(
@@ -17,7 +25,7 @@ class BaseModelClient(ABC):
         cuda_source: str,
         rag_context: str = "",
         error_feedback: str | None = None,
-    ) -> str:
+    ) -> ModelResponse:
         """Translate CUDA source to ROCm.
 
         Args:
@@ -26,11 +34,6 @@ class BaseModelClient(ABC):
             error_feedback: If retrying, the error feedback from previous iteration.
 
         Returns:
-            Translated ROCm/HIP source code as a string.
+            Immutable ModelResponse containing translated code and call metadata.
         """
         ...
-
-    def reset_counters(self):
-        """Reset token/cost counters."""
-        self.tokens_used = 0
-        self.cost_usd = 0.0

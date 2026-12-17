@@ -8,7 +8,7 @@ Served via vLLM on AMD MI300X.
   2. Connection errors ARE retried by the @retry decorator (the local try/except
      no longer swallows them — it only catches AFTER retries are exhausted).
   3. _load_prompt raises on missing file — an empty system prompt is a bug.
-  4. used_stub is set on the client so callers can propagate it to the result.
+  4. used_stub is returned on ModelResponse so callers can propagate it without shared state.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from tenacity import (
 )
 
 from app.config import settings
-from app.models.base import BaseModelClient
+from app.models.base import BaseModelClient, ModelResponse
 
 PROMPTS_DIR = Path(__file__).parent.parent.parent / "prompts"
 
@@ -70,7 +70,6 @@ class VLLMClient(BaseModelClient):
             self._simple_prompt = "You are a CUDA-to-ROCm translator. Output only valid HIP C++ code."
             self._complex_prompt = self._simple_prompt
             self._debug_prompt = self._simple_prompt
-        self.used_stub: bool = False
 
     @retry(
         retry=retry_if_exception_type(
@@ -84,7 +83,7 @@ class VLLMClient(BaseModelClient):
         self,
         system: str,
         user: str,
-    ) -> str:
+    ) -> ModelResponse:
         """Internal: call vLLM with retry. Returns extracted code. Raises on exhaustion.
 
         NOTE: Gemma does not support the 'system' role. We merge the system
@@ -117,29 +116,41 @@ class VLLMClient(BaseModelClient):
             max_tokens=max_output,
         )
 
+        tokens_used = 0
         if response.usage is not None:
-            self.tokens_used += response.usage.total_tokens or 0
-        self.cost_usd += 0.0  # local = free
+            tokens_used = response.usage.total_tokens or 0
 
         if not response.choices:
             logger.warning("vLLM returned no choices")
-            return ""
+            return ModelResponse(
+                code="",
+                tokens_used=tokens_used,
+                cost_usd=0.0,
+                used_stub=False,
+                model_name=self.model,
+            )
 
         content = response.choices[0].message.content or ""
-        return self._extract_code(content)
+        return ModelResponse(
+            code=self._extract_code(content),
+            tokens_used=tokens_used,
+            cost_usd=0.0,
+            used_stub=False,
+            model_name=self.model,
+        )
 
     async def translate(
         self,
         cuda_source: str,
         rag_context: str = "",
         error_feedback: str | None = None,
-    ) -> str:
+    ) -> ModelResponse:
         """Translate CUDA source via local vLLM server.
 
         Behavior:
           - Retries connection/timeout errors 3x with exponential backoff.
           - After retries exhausted: if ALLOW_STUB_FALLBACK=true (dev only),
-            returns a regex-swap stub and sets used_stub=True.
+            returns a regex-swap stub with used_stub=True on ModelResponse.
           - Otherwise re-raises — the agent loop fails visibly. We NEVER
             silently fabricate a "translation".
         """
@@ -154,14 +165,14 @@ class VLLMClient(BaseModelClient):
             user += f"\n\nPrevious attempt failed. Fix these issues:\n```\n{error_feedback}\n```"
 
         logger.debug(f"vLLM translate: model={self.model}, prompt={len(system)} chars")
-        self.used_stub = False
 
         try:
-            translated = await self._call_vllm(system, user)
+            model_response = await self._call_vllm(system, user)
             logger.debug(
-                f"vLLM response: {len(translated)} chars, {self.tokens_used} tokens total (FREE)"
+                f"vLLM response: {len(model_response.code)} chars, "
+                f"{model_response.tokens_used} tokens (FREE)"
             )
-            return translated
+            return model_response
         except (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError) as e:
             # Retries exhausted — only NOW consider stub fallback
             if self._allow_stub_fallback():
@@ -170,8 +181,13 @@ class VLLMClient(BaseModelClient):
                     f"ALLOW_STUB_FALLBACK=true → STUB translator. "
                     f"THIS IS NOT A REAL MODEL TRANSLATION — result will be flagged stub_mode=True."
                 )
-                self.used_stub = True
-                return self._stub_translate(cuda_source)
+                return ModelResponse(
+                    code=self._stub_translate(cuda_source),
+                    tokens_used=0,
+                    cost_usd=0.0,
+                    used_stub=True,
+                    model_name=self.model,
+                )
             logger.error(f"vLLM unreachable after retries and stub fallback disabled: {e}")
             raise
 
@@ -192,8 +208,6 @@ class VLLMClient(BaseModelClient):
         if error_feedback:
             user += f"\n\nPrevious attempt failed. Fix these issues:\n```\n{error_feedback}\n```"
 
-        self.used_stub = False
-
         try:
             stream = await self.client.chat.completions.create(
                 model=self.model,
@@ -210,13 +224,9 @@ class VLLMClient(BaseModelClient):
             async for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
-                # Capture usage from the final chunk
-                if hasattr(chunk, "usage") and chunk.usage is not None:
-                    self.tokens_used += chunk.usage.total_tokens or 0
 
         except (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError):
             if self._allow_stub_fallback():
-                self.used_stub = True
                 yield self._stub_translate(cuda_source)
             else:
                 raise
@@ -311,8 +321,8 @@ int main() {
 }""",
     )
     print("Translation:")
-    print(result)
-    print(f"\nTokens: {client.tokens_used}, Cost: ${client.cost_usd:.4f}, Stub: {client.used_stub}")
+    print(result.code)
+    print(f"\nTokens: {result.tokens_used}, Cost: ${result.cost_usd:.4f}, Stub: {result.used_stub}")
 
 
 if __name__ == "__main__":

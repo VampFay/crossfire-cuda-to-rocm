@@ -138,21 +138,22 @@ async def translate_node(state: AgentState) -> dict[str, Any]:
 
     start = time.time()
     model = router.get_model(model_choice)
-    translated = await model.translate(
+    response = await model.translate(
         cuda_source=cuda_source_for_llm,
         rag_context=rag_context,
         error_feedback=(state.get("error_feedback") or "") + extra_feedback,
     )
     latency_ms = int((time.time() - start) * 1000)
 
-    new_tokens = state["total_tokens"] + model.tokens_used
-    new_cost = state["total_cost_usd"] + model.cost_usd
+    translated = response.code
+    new_tokens = state["total_tokens"] + response.tokens_used
+    new_cost = state["total_cost_usd"] + response.cost_usd
     new_latency = state["total_latency_ms"] + latency_ms
-    stub_mode = getattr(model, "used_stub", False)
+    stub_mode = response.used_stub
 
     logger.info(
         f"[{job_id}] Translation done: {len(translated)} chars, "
-        f"{model.tokens_used} tokens, ${model.cost_usd:.4f}, {latency_ms}ms, "
+        f"{response.tokens_used} tokens, ${response.cost_usd:.4f}, {latency_ms}ms, "
         f"stub={stub_mode}, strategy={strategy.value}"
     )
 
@@ -164,8 +165,8 @@ async def translate_node(state: AgentState) -> dict[str, Any]:
         "total_tokens": new_tokens,
         "total_cost_usd": new_cost,
         "total_latency_ms": new_latency,
-        "last_iter_tokens": model.tokens_used,
-        "last_iter_cost": model.cost_usd,
+        "last_iter_tokens": response.tokens_used,
+        "last_iter_cost": response.cost_usd,
         "last_iter_latency": latency_ms,
         "migration_strategy": strategy,
         "stub_mode": stub_mode,

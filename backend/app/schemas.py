@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -86,7 +86,7 @@ _SAFE_FILENAME_RE = r"^[A-Za-z0-9_\-\.]+$"
 
 class TranslateRequest(BaseModel):
     """Request to translate a single CUDA file."""
-    cuda_source: str = Field(..., description="CUDA source code", min_length=1)
+    cuda_source: str = Field(..., description="CUDA source code", min_length=1, max_length=200_000)
     filename: str = Field(default="input.cu", description="Original filename")
     force_remote: bool = Field(default=False, description="Force remote model usage")
     max_iterations: int | None = Field(default=None, ge=1, le=10)
@@ -137,7 +137,7 @@ class JobBudget(BaseModel):
     max_cost_usd: Decimal = Field(default=Decimal("5.00"), ge=Decimal(0),
                                   description="Max USD spend on remote model calls")
 
-    def assert_available(self, action: str, usage: dict[str, Any] | None = None) -> None:
+    def assert_available(self, action: str = "", usage: dict[str, Any] | None = None) -> None:
         """
         Raise BudgetExceeded if the requested action would exceed limits.
         Call BEFORE every node.
@@ -145,16 +145,43 @@ class JobBudget(BaseModel):
         from app.exceptions import BudgetExceeded
         if usage is None:
             usage = {}
-        if usage.get("attempts", 0) >= self.max_attempts:
-            raise BudgetExceeded(f"max_attempts ({self.max_attempts}) reached")
-        if usage.get("model_calls", 0) >= self.max_model_calls:
-            raise BudgetExceeded(f"max_model_calls ({self.max_model_calls}) reached")
-        if usage.get("tokens", 0) >= self.max_generated_tokens:
-            raise BudgetExceeded(f"max_generated_tokens ({self.max_generated_tokens}) reached")
-        if Decimal(str(usage.get("cost_usd", "0"))) >= self.max_cost_usd:
-            raise BudgetExceeded(f"max_cost_usd ({self.max_cost_usd}) reached")
-        if usage.get("wall_time_seconds", 0) >= self.max_wall_time_seconds:
-            raise BudgetExceeded(f"max_wall_time_seconds ({self.max_wall_time_seconds}) reached")
+        attempts = usage.get("attempts") or 0
+        model_calls = usage.get("model_calls") or 0
+        tokens = (
+            usage.get("tokens")
+            if usage.get("tokens") is not None
+            else (usage.get("generated_tokens") or 0)
+        )
+        cost_usd = Decimal(str(usage.get("cost_usd") if usage.get("cost_usd") is not None else "0"))
+        wall_time = usage.get("wall_time_seconds") or 0
+
+        if attempts >= self.max_attempts:
+            raise BudgetExceeded(
+                f"max_attempts ({self.max_attempts}) reached",
+                details={"action": action, "attempts": attempts, "limit": self.max_attempts},
+            )
+        if model_calls >= self.max_model_calls:
+            raise BudgetExceeded(
+                f"max_model_calls ({self.max_model_calls}) reached",
+                details={"action": action, "model_calls": model_calls, "limit": self.max_model_calls},
+            )
+        if tokens >= self.max_generated_tokens:
+            raise BudgetExceeded(
+                f"max_generated_tokens ({self.max_generated_tokens}) reached",
+                details={"action": action, "generated_tokens": tokens, "limit": self.max_generated_tokens},
+            )
+        if (self.max_cost_usd == 0 and cost_usd > 0) or (
+            self.max_cost_usd > 0 and cost_usd >= self.max_cost_usd
+        ):
+            raise BudgetExceeded(
+                f"max_cost_usd ({self.max_cost_usd}) reached",
+                details={"action": action, "cost_usd": str(cost_usd), "limit": str(self.max_cost_usd)},
+            )
+        if wall_time >= self.max_wall_time_seconds:
+            raise BudgetExceeded(
+                f"max_wall_time_seconds ({self.max_wall_time_seconds}) reached",
+                details={"action": action, "wall_time_seconds": wall_time, "limit": self.max_wall_time_seconds},
+            )
 
 
 # ============================================================
@@ -173,10 +200,21 @@ class AnalysisResult(BaseModel):
     notes: str = ""
 
 
+class CompilerDiagnostic(BaseModel):
+    """Structured compiler diagnostic parsed from hipcc output."""
+    file: str | None = None
+    line: int | None = None
+    column: int | None = None
+    severity: Literal["error", "warning", "note"]
+    message: str
+    code_snippet: str | None = None
+
+
 class CompileResult(BaseModel):
     success: bool
     errors: str | None = None
     warnings: str | None = None
+    diagnostics: list[CompilerDiagnostic] = Field(default_factory=list)
     binary_path: str | None = None
     compile_time_ms: int | None = None
     compiler_version: str | None = None  # hipcc version string
@@ -305,6 +343,16 @@ class JobStatusResponse(BaseModel):
     iteration: int = 0
     message: str | None = None
     stub_mode: bool = False
+
+
+class JobStatsResponse(BaseModel):
+    """Response schema for GET /api/jobs/stats."""
+    total_jobs: int = 0
+    by_status: dict[str, int] = Field(default_factory=dict)
+    by_verification_level: dict[str, int] = Field(default_factory=dict)
+    storage: str = "memory"
+    median_max_error: float | None = None
+    median_latency_ms: float | None = None
 
 
 class HealthResponse(BaseModel):

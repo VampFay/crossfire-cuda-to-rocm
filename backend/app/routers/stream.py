@@ -81,6 +81,8 @@ async def stream_translate(
             # Stream tokens
             full_translation = ""
             token_count = 0
+            response_tokens = 0
+            response_stub_mode = False
 
             # Try streaming (only vLLM supports it currently)
             if hasattr(model, "translate_stream"):
@@ -92,23 +94,26 @@ async def stream_translate(
                     # Small delay for UI smoothness (optional)
                     if token_count % 10 == 0:
                         await asyncio.sleep(0.01)
+                response_tokens = token_count
             else:
                 # Non-streaming model (Fireworks) — yield all at once
-                translated = await model.translate(cuda_source, rag_context)
-                full_translation = translated
+                response = await model.translate(cuda_source, rag_context)
+                full_translation = response.code
+                response_tokens = response.tokens_used
+                response_stub_mode = response.used_stub
                 token_count = 1
                 # Yield in chunks for UI effect
-                chunk_size = max(1, len(translated) // 50)
-                for i in range(0, len(translated), chunk_size):
-                    chunk = translated[i:i + chunk_size]
+                chunk_size = max(1, len(full_translation) // 50)
+                for i in range(0, len(full_translation), chunk_size):
+                    chunk = full_translation[i:i + chunk_size]
                     yield _format_sse("token", {"content": chunk, "count": i // chunk_size + 1})
                     await asyncio.sleep(0.02)
 
             yield _format_sse("done", {
                 "content": full_translation,
-                "tokens": model.tokens_used,
+                "tokens": response_tokens,
                 "model": model_choice.value,
-                "stub_mode": getattr(model, "used_stub", False),
+                "stub_mode": response_stub_mode,
             })
 
         except Exception as e:  # noqa: BLE001
