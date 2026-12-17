@@ -7,12 +7,12 @@ The endpoint NEVER blocks. It either:
 
 Frontend polls GET /api/jobs/{job_id} or subscribes to:
 - WebSocket: /ws/jobs/{job_id}
-- SSE: /api/stream/{job_id}
 """
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -21,6 +21,7 @@ from loguru import logger
 from app.config import settings
 from app.jobs.store import get_job_store
 from app.schemas import (
+    JobStatus,
     TranslateRepoRequest,
     TranslateRequest,
     TranslationResult,
@@ -49,6 +50,14 @@ async def translate(
     )
 
     max_iters = request.max_iterations or settings.agent_max_iterations
+
+    store = get_job_store()
+    initial_result = TranslationResult(
+        job_id=job_id,
+        status=JobStatus.QUEUED,
+        cuda_source=request.cuda_source,
+    )
+    await store.aset(job_id, initial_result)
 
     # Try RQ first (production with Redis)
     rq_enqueued = False
@@ -90,19 +99,18 @@ async def translate(
                     force_remote=request.force_remote,
                     max_iterations=max_iters,
                 )
-                get_job_store().set(job_id, result)
+                await get_job_store().aset(job_id, result)
                 logger.info(f"Background job {job_id} complete: {result.status}")
             except Exception as e:  # noqa: BLE001
                 logger.exception(f"Background job {job_id} failed: {e}")
-                from app.schemas import JobStatus
                 result = TranslationResult(
                     job_id=job_id,
                     status=JobStatus.FAILED,
                     cuda_source=request.cuda_source,
-                    error=str(e),
+                    error="Translation failed",
                     completed_at=datetime.now(UTC),
                 )
-                get_job_store().set(job_id, result)
+                await get_job_store().aset(job_id, result)
 
         background_tasks.add_task(_run_translation)
 
@@ -112,7 +120,6 @@ async def translate(
         "message": "Translation queued. Connect to WebSocket or poll for updates.",
         "poll_url": f"/api/jobs/{job_id}",
         "ws_url": f"/ws/jobs/{job_id}",
-        "sse_url": f"/api/stream/{job_id}",
     }
 
 
@@ -135,17 +142,21 @@ async def translate_sync(request: TranslateRequest) -> TranslationResult:
             force_remote=request.force_remote,
             max_iterations=request.max_iterations or settings.agent_max_iterations,
         )
-        get_job_store().set(job_id, result)
+        await get_job_store().aset(job_id, result)
         return result
     except Exception as e:
         logger.exception(f"Sync translation failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        raise HTTPException(status_code=500, detail="Translation failed") from e
 
 
 @router.post("/translate-repo")
 async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
     """Translate an entire GitHub repository (batch)."""
-    from app.utils.repo_cloner import fetch_repo_contents, parse_github_url
+    from app.utils.repo_cloner import (
+        cleanup_repo,
+        fetch_repo_contents,
+        parse_github_url,
+    )
 
     try:
         owner, repo = parse_github_url(request.repo_url)
@@ -155,6 +166,7 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
     batch_id = str(uuid.uuid4())
     logger.info(f"Repo translate request: batch={batch_id}, repo={owner}/{repo}")
 
+    repo_data: dict[str, Any] | None = None
     try:
         repo_data = await fetch_repo_contents(request.repo_url, request.file_pattern)
 
@@ -173,6 +185,15 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
         for file_info in repo_data["files"]:
             job_id = str(uuid.uuid4())
             job_ids.append(job_id)
+
+            await store.aset(
+                job_id,
+                TranslationResult(
+                    job_id=job_id,
+                    status=JobStatus.QUEUED,
+                    cuda_source=file_info["source"],
+                ),
+            )
 
             rq_ok = False
             try:
@@ -201,7 +222,7 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
                     cuda_source=file_info["source"],
                     filename=file_info["filename"],
                 )
-                store.set(job_id, result)
+                await store.aset(job_id, result)
 
         return {
             "batch_id": batch_id,
@@ -213,16 +234,26 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
             "message": f"Queued {len(job_ids)} CUDA files for translation.",
         }
 
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception(f"Repo translation failed: {e}")
-        raise HTTPException(500, f"Repo translation failed: {e!s}") from e
+        raise HTTPException(500, "Repo translation failed") from e
+    finally:
+        if repo_data and repo_data.get("clone_path"):
+            clone_path = Path(repo_data["clone_path"])
+            parent = clone_path.parent
+            if parent.name.startswith("crossfire_repo_"):
+                cleanup_repo(parent)
+            else:
+                cleanup_repo(clone_path)
 
 
 @router.get("/samples")
 async def list_samples() -> dict[str, Any]:
     """List available CUDA sample programs."""
-    from pathlib import Path
-
     samples_dir = Path(__file__).parent.parent.parent.parent / "samples" / "cuda"
     if not samples_dir.exists():
         return {"samples": []}
@@ -243,13 +274,14 @@ async def list_samples() -> dict[str, Any]:
 @router.get("/samples/{filename}")
 async def get_sample(filename: str) -> dict[str, str]:
     """Get a CUDA sample by filename."""
-    from pathlib import Path
-
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(400, "Invalid filename")
 
-    samples_dir = Path(__file__).parent.parent.parent.parent / "samples" / "cuda"
+    samples_dir = (Path(__file__).parent.parent.parent.parent / "samples" / "cuda").resolve()
     sample_path = samples_dir / filename
+
+    if sample_path.is_symlink() or not sample_path.resolve().is_relative_to(samples_dir):
+        raise HTTPException(400, "Invalid filename")
 
     if not sample_path.exists():
         raise HTTPException(404, f"Sample {filename} not found")

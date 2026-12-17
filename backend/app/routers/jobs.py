@@ -6,6 +6,8 @@ dynamic routes (/jobs/{job_id}) so FastAPI matches them first.
 """
 from __future__ import annotations
 
+import statistics
+
 from fastapi import APIRouter, HTTPException
 from loguru import logger
 
@@ -23,21 +25,33 @@ router = APIRouter()
 async def job_stats() -> JobStatsResponse:
     """Get job store statistics."""
     store = get_job_store()
-    jobs = store.list(limit=1000)
+    jobs = await store.alist(limit=1000)
 
     status_counts: dict[str, int] = {}
     verification_counts: dict[str, int] = {}
+    max_errors: list[float] = []
+    latencies_ms: list[float] = []
+
     for j in jobs:
         status_key = j.status.value if hasattr(j.status, "value") else str(j.status)
         status_counts[status_key] = status_counts.get(status_key, 0) + 1
         vl = j.verification_level.value if hasattr(j.verification_level, "value") else str(j.verification_level)
         verification_counts[vl] = verification_counts.get(vl, 0) + 1
+        if j.diff is not None and j.diff.success and j.diff.max_abs_error is not None:
+            max_errors.append(float(j.diff.max_abs_error))
+        if j.total_latency_ms > 0:
+            latencies_ms.append(float(j.total_latency_ms))
+
+    median_max_error = float(statistics.median(max_errors)) if max_errors else None
+    median_latency_ms = float(statistics.median(latencies_ms)) if latencies_ms else None
 
     return JobStatsResponse(
-        total_jobs=store.count(),
+        total_jobs=await store.acount(),
         by_status=status_counts,
         by_verification_level=verification_counts,
         storage="redis" if store._use_redis else "memory",
+        median_max_error=median_max_error,
+        median_latency_ms=median_latency_ms,
     )
 
 
@@ -45,7 +59,7 @@ async def job_stats() -> JobStatsResponse:
 async def clear_jobs() -> dict:
     """Clear all jobs (admin/debug)."""
     store = get_job_store()
-    count = store.clear()
+    count = await store.aclear()
     logger.info(f"Cleared {count} jobs")
     return {"cleared": count}
 
@@ -54,7 +68,7 @@ async def clear_jobs() -> dict:
 async def list_jobs(limit: int = 50) -> list[JobStatusResponse]:
     """List recent jobs with real progress and verification level."""
     store = get_job_store()
-    jobs = store.list(limit=limit)
+    jobs = await store.alist(limit=limit)
     return [
         JobStatusResponse(
             job_id=j.job_id,
@@ -97,7 +111,7 @@ def _compute_progress(job: TranslationResult) -> float:
 async def get_job(job_id: str) -> TranslationResult:
     """Get full result of a translation job."""
     store = get_job_store()
-    result = store.get(job_id)
+    result = await store.aget(job_id)
     if result is None:
         raise HTTPException(404, f"Job {job_id} not found")
     return result
@@ -107,7 +121,7 @@ async def get_job(job_id: str) -> TranslationResult:
 async def delete_job(job_id: str) -> dict:
     """Delete a job from the store."""
     store = get_job_store()
-    if store.delete(job_id):
+    if await store.adelete(job_id):
         logger.info(f"Deleted job {job_id}")
         return {"status": "deleted", "job_id": job_id}
     raise HTTPException(404, f"Job {job_id} not found")

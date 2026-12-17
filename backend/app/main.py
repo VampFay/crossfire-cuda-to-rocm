@@ -17,8 +17,10 @@ from app import __version__
 from app.config import settings
 from app.middleware.basic_auth import BasicAuthMiddleware
 from app.middleware.rate_limit import RateLimitMiddleware
+from app.middleware.size_limit import RequestSizeLimitMiddleware
 from app.routers import jobs, memory, stream, translate
 from app.ws.handler import router as ws_router
+from app.ws.handler import start_ws_pubsub, stop_ws_pubsub
 
 # ============================================================
 # Lifespan — startup and shutdown hooks
@@ -76,10 +78,13 @@ async def lifespan(app: FastAPI):
 
     logger.info(f"Startup complete in {time.time() - startup_time:.2f}s")
 
+    await start_ws_pubsub()
+
     yield
 
     # ---- Graceful Shutdown ----
     logger.info("Shutting down gracefully...")
+    await stop_ws_pubsub()
     try:
         from app.agents.routing import ModelRouter
         router = ModelRouter()
@@ -90,13 +95,7 @@ async def lifespan(app: FastAPI):
     try:
         from app.jobs.store import get_job_store
         store = get_job_store()
-        if store._use_redis and store._redis is not None:
-            # redis-py async clients use aclose(); sync use close()
-            aclose = getattr(store._redis, "aclose", None)
-            if aclose:
-                await aclose()
-            else:
-                store._redis.close()
+        await store.aclose()
     except (ImportError, OSError, RuntimeError) as e:
         logger.debug(f"JobStore shutdown skipped: {e}")
 
@@ -121,8 +120,13 @@ equivalent running on AMD MI300X GPUs.
     redoc_url="/redoc",
 )
 
-# ---- Middleware (order matters: auth runs INSIDE rate-limit so failed auth
-# doesn't burn rate-limit tokens for legit users sharing a NAT IP) ----
+# ---- Middleware (Starlette add_middleware is LIFO: last added runs outermost) ----
+# Execution order on request:
+#   CORSMiddleware -> GZipMiddleware -> RateLimitMiddleware -> BasicAuthMiddleware -> RequestSizeLimitMiddleware -> Router
+app.add_middleware(RequestSizeLimitMiddleware, max_body_bytes=1_048_576)
+app.add_middleware(BasicAuthMiddleware)
+app.add_middleware(RateLimitMiddleware, requests_per_minute=60, burst=100)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -130,9 +134,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(GZipMiddleware, minimum_size=1000)
-app.add_middleware(BasicAuthMiddleware)
-app.add_middleware(RateLimitMiddleware, requests_per_minute=60, burst=100)
 
 
 # ============================================================
@@ -271,11 +272,11 @@ async def ui_index():
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
-    """Catch-all for unhandled exceptions."""
+    """Catch-all for unhandled exceptions without leaking internal details."""
     logger.exception(f"Unhandled exception: {exc}")
     return JSONResponse(
         status_code=500,
-        content={"detail": "Internal server error", "type": type(exc).__name__},
+        content={"detail": "Internal server error"},
     )
 
 

@@ -211,7 +211,15 @@ class TestMiddleware:
     """Test rate limiting and basic auth middleware."""
 
     def test_health_bypasses_auth(self, client, monkeypatch):
-        """Health endpoint should work without auth."""
+        """Health endpoint should work without auth even when Basic Auth is enabled."""
+        monkeypatch.setenv("DEMO_BASIC_AUTH_USER", "demo")
+        monkeypatch.setenv("DEMO_BASIC_AUTH_PASS", "supersecret")
+
+        # Protected endpoint must require auth
+        unauth_jobs = client.get("/api/jobs")
+        assert unauth_jobs.status_code == 401
+
+        # /health must bypass auth
         response = client.get("/health")
         assert response.status_code == 200
 
