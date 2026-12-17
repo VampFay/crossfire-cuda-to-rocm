@@ -84,8 +84,8 @@ _RULE_CATALOG: dict[str, dict[str, str]] = {
         "level": "error",
         "short": "32-bit integer stores 64-bit warp ballot/activemask result",
         "full": (
-            "Storing __ballot_sync or __activemask in a 32-bit integer (uint32_t, "
-            "unsigned int, unsigned) truncates lanes 32-63 on AMD Wave64."
+            "Storing __ballot, __ballot_sync, or __activemask in a 32-bit integer "
+            "(uint32_t, unsigned int, unsigned) truncates lanes 32-63 on AMD Wave64."
         ),
         "help": "Store the mask in `uint64_t` or `unsigned long long`.",
     },
@@ -105,7 +105,7 @@ _RULE_CATALOG: dict[str, dict[str, str]] = {
         "short": "32-bit bit-intrinsic (__popc/__ffs/__clz/__brev) on 64-bit ballot mask",
         "full": (
             "Calling 32-bit intrinsics (__popc, __ffs, __clz, __brev) on a "
-            "__ballot_sync or __activemask result truncates upper lanes 32-63 on Wave64."
+            "__ballot, __ballot_sync, or __activemask result truncates upper lanes 32-63 on Wave64."
         ),
         "help": "Use 64-bit variants (`__popcll`, `__ffsll`, `__clzll`, `__brevll`) on ballot masks.",
     },
@@ -488,10 +488,12 @@ def _extract_suppressed_lines(source: str) -> dict[int, set[str] | None]:
 
 _PP_DIRECTIVE_RE = re.compile(r"^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)$")
 _HIP_POS_MACRO_RE = re.compile(
-    r"\b(?:__HIP_PLATFORM_AMD__|__HIP_PLATFORM_HCC__|__HIP__|__HIPCC__)\b"
+    r"\b(?:__HIP_PLATFORM_AMD__|__HIP_PLATFORM_HCC__|__HIP__|__HIPCC__|"
+    r"GGML_USE_HIP|USE_ROCM|HAVE_HIP|WITH_HIP)\b"
 )
 _HIP_NEG_EXPR_RE = re.compile(
-    r"!\s*defined\s*\(\s*(?:__HIP_PLATFORM_AMD__|__HIP_PLATFORM_HCC__)\s*\)"
+    r"!\s*defined\s*\(\s*(?:__HIP_PLATFORM_AMD__|__HIP_PLATFORM_HCC__|"
+    r"__HIP__|__HIPCC__|GGML_USE_HIP|USE_ROCM|HAVE_HIP|WITH_HIP)\s*\)"
 )
 _CUDA_ONLY_MACRO_RE = re.compile(r"\b(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\b")
 _CUDA_NEG_EXPR_RE = re.compile(
@@ -592,10 +594,12 @@ def _find_cuda_only_lines(source: str) -> set[int]:
 
 _DEVICE_FUNC_ATTR_RE = re.compile(r"\b(?:__global__|__device__)\b")
 _GPU_IDENT_RE = re.compile(
-    r"\b(?:threadIdx|blockDim|gridDim|blockIdx|lane\w*|tid\w*|warp\w*|wid|"
+    r"\b(?:threadIdx(?:\.[xyz])?|blockDim(?:\.[xyz])?|gridDim(?:\.[xyz])?|blockIdx(?:\.[xyz])?|"
+    r"lane\w*|tid\w*|tidx|thid|warp\w*|wid|global_?id|local_?id|sub_?group\w*|"
     r"num_warps|nwarps|WARP_?SIZE|warpSize)\b",
     re.IGNORECASE,
 )
+_WARP_SIZE_GUARD_RE = re.compile(r"\bwarp_?[Ss]ize\s*(?:==|!=|>|<|>=|<=)")
 
 
 def _find_device_scope_lines(source: str, code_only: str) -> set[int]:
@@ -774,11 +778,11 @@ _W64_002_ACTIVEMASK_RE = re.compile(
 
 _W64_003_DECL_RE = re.compile(
     rf"\b(?P<decl>{_TYPE_32BIT})\s+[A-Za-z_]\w*\s*=\s*"
-    rf"(?:__ballot_sync\s*\(|__activemask\s*\()"
+    rf"(?:__ballot(?:_sync)?|__activemask)\s*\("
 )
 _W64_003_CAST_RE = re.compile(
     rf"(?:\(\s*{_TYPE_32BIT}\s*\)|static_cast\s*<\s*{_TYPE_32BIT}\s*>\s*\()\s*"
-    rf"(?:__ballot_sync|__activemask)\s*\("
+    rf"(?:__ballot(?:_sync)?|__activemask)\s*\("
 )
 
 _W64_004_LOOP_RE = re.compile(
@@ -798,10 +802,10 @@ _INTRINSIC_32_RE = re.compile(
     r"\b(?P<fn>__(?:popc|ffs|clz|brev))\s*\(\s*(?P<arg>[^()\n;]+)\s*\)"
 )
 _INTRINSIC_32_NESTED_RE = re.compile(
-    r"\b(?P<fn>__(?:popc|ffs|clz|brev))\s*\(\s*(?:__ballot_sync|__activemask)\s*\("
+    r"\b(?P<fn>__(?:popc|ffs|clz|brev))\s*\(\s*(?:__ballot(?:_sync)?|__activemask)\s*\("
 )
 _BALLOT_VAR_ASSIGN_RE = re.compile(
-    r"\b(?P<var>[A-Za-z_]\w*)\s*=\s*(?:\([^)]+\)\s*)?(?:__ballot_sync|__activemask)\s*\("
+    r"\b(?P<var>[A-Za-z_]\w*)\s*=\s*(?:\([^)]+\)\s*)?(?:__ballot(?:_sync)?|__activemask)\s*\("
 )
 
 # CF-W64-006: 32-bit lane bit-shift
@@ -813,7 +817,8 @@ _LANE_SHIFT_RHS_RE = re.compile(
     re.IGNORECASE,
 )
 _WIDE_SHIFT_CAST_RE = re.compile(
-    r"(?:uint64_t|unsigned\s+long\s+long|size_t)\s*(?:\)\s*|<\s*[^>]+>\s*\(\s*)?$"
+    r"(?:(?:std::)?u?int64_t|unsigned\s+long\s+long|size_t|uintptr_t|[A-Za-z_]\w*mask\w*_t)"
+    r"\s*(?:\)\s*|>\s*\(\s*)?$"
 )
 
 # CF-W64-007: __syncwarp(partial_mask)
@@ -863,6 +868,26 @@ _LAUNCH_BOUNDS_RE = re.compile(r"\b__launch_bounds__\s*\(")
 _ASM_RE = re.compile(
     r"\b(?:__asm__|__asm|asm)\s*(?:(?:__volatile__|volatile|inline|goto)\s*)*\("
 )
+_AMDGPU_ASM_OPCODE_RE = re.compile(
+    r"\b(?:(?:v|s|ds|flat|global|buffer|tbuffer|image|exp)_[a-z0-9_]+"
+    r"|s_(?:waitcnt|nop|barrier|sendmsg|wakeup|sleep))\b"
+)
+_AMDGPU_ASM_CONSTRAINT_RE = re.compile(r'"[+=&%]*[va]"')
+_PTX_OPCODE_RE = re.compile(
+    r"\b(?:mov|ld|st|add|sub|mul|fma|mad|bar|membar|prefetch|cp\.async|"
+    r"w?mma|wgmma|red|atom|shfl|vote|activemask)\.[a-z0-9_]+\b|"
+    r"\.(?:reg|param|shared|global|local)\b"
+)
+
+
+def _is_amdgpu_inline_asm(asm_text: str) -> bool:
+    """Return True if an inline assembly block clearly targets AMDGPU ISA rather than PTX."""
+    if _PTX_OPCODE_RE.search(asm_text):
+        return False
+    return bool(
+        _AMDGPU_ASM_OPCODE_RE.search(asm_text)
+        or _AMDGPU_ASM_CONSTRAINT_RE.search(asm_text)
+    )
 
 _WMMA_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:[^>"]*/)?mma\.h[>"]')
 _WMMA_NS_RE = re.compile(r"\bnvcuda\s*::\s*wmma\b|(?<!roc)\bwmma\s*::")
@@ -1135,7 +1160,7 @@ def _run_tree_sitter_audit(
 
     def _is_ballot_rhs(rhs_text: str) -> bool:
         cleaned = re.sub(r"^\s*(?:\([^)]+\)\s*)*", "", rhs_text.strip())
-        return bool(re.match(r"^(?:__ballot_sync|__activemask)\s*\(", cleaned))
+        return bool(re.match(r"^(?:__ballot(?:_sync)?|__activemask)\s*\(", cleaned))
 
     def _visit(node, vars_32bit: set[str], ballot_vars: set[str]) -> None:
         if node.type == "comment":
@@ -1156,22 +1181,24 @@ def _run_tree_sitter_audit(
             return
 
         if node.type == "gnu_asm_expression":
-            line, col = line_index.from_ts_point(node.start_point)
-            _add_finding(
-                findings,
-                seen,
-                line_index,
-                rule_id="CF-PTX-001",
-                severity="error",
-                filename=filename,
-                line=line,
-                column=col,
-                message="Inline PTX assembly block (`asm` / `__asm__`) is not portable to AMDGPU.",
-                suggestion=_RULE_CATALOG["CF-PTX-001"]["help"],
-                suppressed_lines=suppressed_lines,
-                ignore_rules=ignore_rules,
-                cuda_only_lines=cuda_only_lines,
-            )
+            asm_txt = _text(node)
+            if not _is_amdgpu_inline_asm(asm_txt):
+                line, col = line_index.from_ts_point(node.start_point)
+                _add_finding(
+                    findings,
+                    seen,
+                    line_index,
+                    rule_id="CF-PTX-001",
+                    severity="error",
+                    filename=filename,
+                    line=line,
+                    column=col,
+                    message="Inline PTX assembly block (`asm` / `__asm__`) is not portable to AMDGPU.",
+                    suggestion=_RULE_CATALOG["CF-PTX-001"]["help"],
+                    suppressed_lines=suppressed_lines,
+                    ignore_rules=ignore_rules,
+                    cuda_only_lines=cuda_only_lines,
+                )
             for child in node.children:
                 if child.type == "string_literal":
                     txt = _text(child)
@@ -1225,8 +1252,8 @@ def _run_tree_sitter_audit(
                                 line=line,
                                 column=col,
                                 message=(
-                                    "32-bit integer stores `__ballot_sync` / `__activemask` result "
-                                    "(truncates lanes 32-63 on Wave64)."
+                                    "32-bit integer stores `__ballot` / `__ballot_sync` / "
+                                    "`__activemask` result (truncates lanes 32-63 on Wave64)."
                                 ),
                                 suggestion=_RULE_CATALOG["CF-W64-003"]["help"],
                                 suppressed_lines=suppressed_lines,
@@ -1255,8 +1282,8 @@ def _run_tree_sitter_audit(
                             line=line,
                             column=col,
                             message=(
-                                f"32-bit variable `{lhs}` stores `__ballot_sync` / `__activemask` "
-                                "result (truncates lanes 32-63 on Wave64)."
+                                f"32-bit variable `{lhs}` stores `__ballot` / `__ballot_sync` / "
+                                "`__activemask` result (truncates lanes 32-63 on Wave64)."
                             ),
                             suggestion=_RULE_CATALOG["CF-W64-003"]["help"],
                             suppressed_lines=suppressed_lines,
@@ -1355,7 +1382,7 @@ def _run_tree_sitter_audit(
                     arg_txt = _text(args[0]).strip()
                     if (
                         arg_txt in ballot_vars
-                        or re.search(r"\b(?:__ballot_sync|__activemask)\s*\(", arg_txt)
+                        or re.search(r"\b(?:__ballot(?:_sync)?|__activemask)\s*\(", arg_txt)
                     ):
                         line, col = line_index.from_ts_point(node.start_point)
                         _add_finding(
@@ -1443,14 +1470,19 @@ def _run_regex_audit(
     device_lines = _find_device_scope_lines(source, code_only)
     code_lines = code_only.split("\n")
 
-    # CF-W64-001: Hardcoded warp size 32 / lane math (bit-math gated by device scope or GPU idents)
+    # CF-W64-001: Hardcoded warp size 32 / lane math (bit-math requires GPU warp/thread idents)
     for pattern, msg, suggestion, needs_device in _W64_001_PATTERNS:
         for m in pattern.finditer(code_only):
             offset = m.start("op") if "op" in m.groupdict() else m.start()
             line, col = line_index.from_char_offset(offset)
-            if needs_device and line not in device_lines:
+            if needs_device:
                 line_txt = code_lines[line - 1] if 0 <= line - 1 < len(code_lines) else ""
-                if not _GPU_IDENT_RE.search(line_txt):
+                if _WARP_SIZE_GUARD_RE.search(line_txt):
+                    continue
+                if "shared" in msg.lower():
+                    if line not in device_lines and not _GPU_IDENT_RE.search(line_txt):
+                        continue
+                elif not _GPU_IDENT_RE.search(line_txt):
                     continue
             _add_finding(
                 findings,
@@ -1505,9 +1537,11 @@ def _run_regex_audit(
             cuda_only_lines=cuda_only_lines,
         )
 
-    # CF-W64-003: 32-bit declaration / cast storing __ballot_sync or __activemask
+    # CF-W64-003: 32-bit declaration / cast storing __ballot / __ballot_sync / __activemask
     for m in _W64_003_DECL_RE.finditer(code_only):
         line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-W64-003" and f.line == line for f in findings):
+            continue
         _add_finding(
             findings,
             seen,
@@ -1518,8 +1552,8 @@ def _run_regex_audit(
             line=line,
             column=col,
             message=(
-                f"32-bit type `{m.group('decl')}` stores `__ballot_sync` / `__activemask` "
-                "result (truncates lanes 32-63 on Wave64)."
+                f"32-bit type `{m.group('decl')}` stores `__ballot` / `__ballot_sync` / "
+                "`__activemask` result (truncates lanes 32-63 on Wave64)."
             ),
             suggestion=_RULE_CATALOG["CF-W64-003"]["help"],
             suppressed_lines=suppressed_lines,
@@ -1528,6 +1562,8 @@ def _run_regex_audit(
         )
     for m in _W64_003_CAST_RE.finditer(code_only):
         line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-W64-003" and f.line == line for f in findings):
+            continue
         _add_finding(
             findings,
             seen,
@@ -1537,7 +1573,10 @@ def _run_regex_audit(
             filename=filename,
             line=line,
             column=col,
-            message="32-bit cast on `__ballot_sync` / `__activemask` truncates lanes 32-63 on Wave64.",
+            message=(
+                "32-bit cast on `__ballot` / `__ballot_sync` / `__activemask` truncates "
+                "lanes 32-63 on Wave64."
+            ),
             suggestion=_RULE_CATALOG["CF-W64-003"]["help"],
             suppressed_lines=suppressed_lines,
             ignore_rules=ignore_rules,
@@ -1825,6 +1864,12 @@ def _run_regex_audit(
     # CF-PTX-001: Inline PTX (asm / asm volatile / __asm__)
     for m in _ASM_RE.finditer(code_only):
         line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-PTX-001" and f.line == line for f in findings):
+            continue
+        asm_args = _split_top_level_args(comments_masked, m.end() - 1)
+        asm_body = " ".join(asm_args) if asm_args else comments_masked[m.start() : m.start() + 240]
+        if _is_amdgpu_inline_asm(asm_body):
+            continue
         _add_finding(
             findings,
             seen,
@@ -1878,6 +1923,8 @@ def _run_regex_audit(
         )
     for m in _WMMA_PTX_RE.finditer(comments_masked):
         line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-WMMA-001" and f.line == line for f in findings):
+            continue
         _add_finding(
             findings,
             seen,
