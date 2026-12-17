@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 from crossfire.analyzers.wave64_auditor import (
@@ -12,6 +14,7 @@ from crossfire.analyzers.wave64_auditor import (
     format_json,
     format_sarif,
     format_terminal,
+    load_audit_config,
 )
 
 
@@ -350,17 +353,24 @@ class TestFormatters:
 
         run = sarif["runs"][0]
         driver = run["tool"]["driver"]
-        assert isinstance(driver["rules"], list) and len(driver["rules"]) >= 9
+        assert isinstance(driver["rules"], list) and len(driver["rules"]) >= 16
         rule_ids = {r["id"] for r in driver["rules"]}
         assert {
             "CF-W64-001",
             "CF-W64-002",
             "CF-W64-003",
             "CF-W64-004",
+            "CF-W64-005",
+            "CF-W64-006",
+            "CF-W64-007",
             "CF-ATTR-001",
             "CF-PTX-001",
             "CF-WMMA-001",
             "CF-CG-001",
+            "CF-CDNA-001",
+            "CF-ARCH-001",
+            "CF-FP8-001",
+            "CF-ROCM-001",
             "CF-LIB-001",
         }.issubset(rule_ids)
 
@@ -374,3 +384,305 @@ class TestFormatters:
             assert loc["region"]["startLine"] >= 1
             assert loc["region"]["startColumn"] >= 1
         assert any(r["level"] == "note" for r in results)
+
+
+# ============================================================
+# False-Positive Elimination Tests
+# ============================================================
+
+
+class TestFalsePositiveElimination:
+    def test_fp_host_32_math_not_flagged(self):
+        src = (
+            "int align_batch(int batch_size) {\n"
+            "    int aligned = (batch_size & 31);\n"
+            "    int chunks = batch_size >> 5;\n"
+            "    int rem = batch_size % 32;\n"
+            "    int groups = batch_size / 32;\n"
+            "    int scaled = batch_size * 32;\n"
+            "    int shifted = batch_size << 5;\n"
+            "    return aligned + chunks + rem + groups + scaled + shifted;\n"
+            "}\n"
+            "int main() {\n"
+            "    return align_batch(64);\n"
+            "}\n"
+        )
+        assert audit_source(src, "host.cu") == []
+
+        dev_src = (
+            "__global__ void k(int n) {\n"
+            "    int x = threadIdx.x;\n"
+            "    int lane = x & 31;\n"
+            "    int wid = x >> 5;\n"
+            "    if (wid < n) {}\n"
+            "    (void)lane;\n"
+            "}\n"
+        )
+        dev_ids = _rule_ids(audit_source(dev_src, "dev.cu"))
+        assert dev_ids.count("CF-W64-001") >= 2
+
+    def test_fp_already_guarded_hip_branch_skipped(self):
+        src = (
+            "__device__ int warp_sum(int val) {\n"
+            "#ifdef __HIP_PLATFORM_AMD__\n"
+            "    for (int offset = warpSize / 2; offset > 0; offset >>= 1) {\n"
+            "        val += __shfl_down(val, offset);\n"
+            "    }\n"
+            "#else\n"
+            "    for (int offset = 16; offset > 0; offset >>= 1) {\n"
+            "        val += __shfl_down_sync(0xffffffff, val, offset);\n"
+            "    }\n"
+            "#endif\n"
+            "    return val;\n"
+            "}\n"
+            "__device__ unsigned long long active_lanes() {\n"
+            "#if defined(__HIP_PLATFORM_AMD__)\n"
+            "    return __ballot(1);\n"
+            "#else\n"
+            "    return __ballot_sync(0xFFFFFFFFu, 1);\n"
+            "#endif\n"
+            "}\n"
+        )
+        assert audit_source(src, "guarded.cu") == []
+
+        # Unguarded code after the #endif must still be flagged.
+        unguarded = src + "__global__ void unguarded(int v) {\n    __shfl_down_sync(0xffffffff, v, 1);\n}\n"
+        ids = _rule_ids(audit_source(unguarded, "mixed.cu"))
+        assert "CF-W64-002" in ids
+
+    def test_inline_crossfire_ignore_comments(self):
+        src = (
+            "__device__ void f(int val) {\n"
+            "    unsigned m = __activemask(); // crossfire-ignore\n"
+            "    int lane_val = __shfl_down_sync(0xFFFFFFFF, val, threadIdx.x & 31); "
+            "// crossfire-ignore: CF-W64-001\n"
+            "    int full_ok = __shfl_down_sync(0xFFFFFFFF, val, threadIdx.x & 31); "
+            "// crossfire-ignore: CF-W64-001, CF-W64-002\n"
+            "    (void)m; (void)lane_val; (void)full_ok;\n"
+            "}\n"
+        )
+        findings = audit_source(src, "ignored.cu")
+        assert len(findings) == 1
+        assert findings[0].rule_id == "CF-W64-002"
+        assert findings[0].line == 3
+
+
+# ============================================================
+# Wave 4 Rule Precision Tests
+# ============================================================
+
+
+class TestNewWave64AndDomainRules:
+    def test_cf_w64_002_unsigned_and_uint_max_masks(self):
+        src = (
+            "__device__ void g(int v, int p) {\n"
+            "    v = __shfl_xor_sync(~0u, v, 1);\n"
+            "    v = __shfl_sync(~0U, v, 0);\n"
+            "    int any_p = __any_sync(0xFFFFFFFFu, p);\n"
+            "    int all_p = __all_sync(0xFFFFFFFFU, p);\n"
+            "    unsigned long long b = __ballot_sync(UINT_MAX, p);\n"
+            "    (void)any_p; (void)all_p; (void)b;\n"
+            "}\n"
+        )
+        findings = [f for f in audit_source(src, "masks.cu") if f.rule_id == "CF-W64-002"]
+        assert len(findings) == 5
+
+        safe = (
+            "__device__ unsigned long long safe(int p) {\n"
+            "    return __ballot_sync(0xFFFFFFFFFFFFFFFFULL, p);\n"
+            "}\n"
+        )
+        assert [f for f in audit_source(safe, "safe.cu") if f.rule_id == "CF-W64-002"] == []
+
+    def test_cf_w64_005_32bit_intrinsics_on_ballot(self):
+        src = (
+            "__device__ int count_lanes(int p) {\n"
+            "    int direct = __popc(__ballot_sync(0xFFFFFFFFFFFFFFFFULL, p));\n"
+            "    uint64_t mask = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, p);\n"
+            "    int a = __popc(mask);\n"
+            "    int b = __ffs(mask);\n"
+            "    int c = __clz(mask);\n"
+            "    unsigned d = __brev(mask);\n"
+            "    return direct + a + b + c + (int)d;\n"
+            "}\n"
+        )
+        findings = [f for f in audit_source(src, "bitintr.cu") if f.rule_id == "CF-W64-005"]
+        assert len(findings) == 5
+        assert all(f.severity == "error" for f in findings)
+
+        safe = (
+            "__device__ int safe_count(int p) {\n"
+            "    uint64_t mask = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, p);\n"
+            "    int a = __popcll(mask);\n"
+            "    int b = __ffsll(mask);\n"
+            "    int c = __clzll(mask);\n"
+            "    unsigned long long d = __brevll(mask);\n"
+            "    return a + b + c + (int)d;\n"
+            "}\n"
+        )
+        assert [f for f in audit_source(safe, "safe.cu") if f.rule_id == "CF-W64-005"] == []
+
+    def test_cf_w64_006_32bit_lane_bitshift(self):
+        src = (
+            "__global__ void shift_k(unsigned long long *out) {\n"
+            "    unsigned lane = threadIdx.x;\n"
+            "    unsigned m1 = (1 << lane);\n"
+            "    unsigned m2 = (1u << lane_id);\n"
+            "    unsigned m3 = (1U << threadIdx.x);\n"
+            "    out[0] = m1 | m2 | m3;\n"
+            "}\n"
+        )
+        findings = [f for f in audit_source(src, "shift.cu") if f.rule_id == "CF-W64-006"]
+        assert len(findings) == 3
+        assert all(f.severity == "error" for f in findings)
+
+        safe = (
+            "__global__ void safe_shift(unsigned long long *out) {\n"
+            "    unsigned lane = threadIdx.x;\n"
+            "    uint64_t ok1 = (1ULL << lane);\n"
+            "    uint64_t ok2 = ((uint64_t)1 << lane);\n"
+            "    unsigned const_ok = (1u << 4);\n"
+            "    out[0] = ok1 | ok2 | const_ok;\n"
+            "}\n"
+        )
+        assert [f for f in audit_source(safe, "safe.cu") if f.rule_id == "CF-W64-006"] == []
+
+    def test_cf_w64_007_partial_syncwarp(self):
+        src = (
+            "__global__ void sync_k(unsigned mask) {\n"
+            "    __syncwarp(0x0000FFFF);\n"
+            "    __syncwarp(mask);\n"
+            "    __syncwarp();\n"
+            "    __syncwarp(0xFFFFFFFF);\n"
+            "    __syncwarp(0xFFFFFFFFFFFFFFFFULL);\n"
+            "}\n"
+        )
+        findings = [f for f in audit_source(src, "syncwarp.cu") if f.rule_id == "CF-W64-007"]
+        assert len(findings) == 2
+        assert {f.line for f in findings} == {2, 3}
+        assert all(f.severity == "warning" for f in findings)
+
+    def test_cf_cdna_001_target_modes(self):
+        src = (
+            "__global__ void tex_k(cudaTextureObject_t tex, float *out) {\n"
+            "    float v = tex2D<float>(tex, 0.5f, 0.5f);\n"
+            "    out[0] = v;\n"
+            "}\n"
+        )
+        cdna = [f for f in audit_source(src, "tex.cu", target="cdna") if f.rule_id == "CF-CDNA-001"]
+        all_t = [f for f in audit_source(src, "tex.cu", target="all") if f.rule_id == "CF-CDNA-001"]
+        rdna = [f for f in audit_source(src, "tex.cu", target="rdna") if f.rule_id == "CF-CDNA-001"]
+
+        assert len(cdna) >= 2 and all(f.severity == "error" for f in cdna)
+        assert len(all_t) >= 2 and all(f.severity == "warning" for f in all_t)
+        assert rdna == []
+
+    def test_cf_arch_001_hopper_and_async_copy(self):
+        src = (
+            "#include <cuda/pipeline>\n"
+            "__global__ void cp_k(void *dst, const void *src, CUtensorMap tmap) {\n"
+            "    __pipeline_memcpy_async(dst, src, 16);\n"
+            "    cuda::memcpy_async(dst, src, 16);\n"
+            '    asm volatile("cp.async.ca.shared.global [%0], [%1], 16;"::"r"(dst),"l"(src));\n'
+            "    (void)tmap;\n"
+            "}\n"
+            "void host_tma() { cuTensorMapEncodeTiled(); }\n"
+        )
+        findings = [f for f in audit_source(src, "hopper.cu") if f.rule_id == "CF-ARCH-001"]
+        assert len(findings) >= 5
+        assert all(f.severity == "error" for f in findings)
+
+    def test_cf_fp8_001_precision_warning(self):
+        src = (
+            "#include <cuda_fp8.h>\n"
+            "__device__ void fp8_fn(__nv_fp8_e4m3 a, __nv_fp8_e5m2 b) {\n"
+            "    (void)a; (void)b;\n"
+            "}\n"
+        )
+        findings = [f for f in audit_source(src, "fp8.cu") if f.rule_id == "CF-FP8-001"]
+        assert len(findings) == 3
+        assert all(f.severity == "warning" for f in findings)
+
+    def test_cf_rocm_001_deprecated_wavefront_size_macro(self):
+        src = (
+            "#if __AMDGCN_WAVEFRONT_SIZE__ == 64\n"
+            "constexpr int W = __AMDGCN_WAVEFRONT_SIZE;\n"
+            "#endif\n"
+        )
+        findings = [f for f in audit_source(src, "rocm7.cu") if f.rule_id == "CF-ROCM-001"]
+        assert len(findings) == 2
+        assert all(f.severity == "warning" for f in findings)
+
+
+# ============================================================
+# Config Loading & Lightweight Import Tests
+# ============================================================
+
+
+class TestAuditConfigAndLightweightImport:
+    def test_pyproject_tool_crossfire_config_applied(self, tmp_path):
+        (tmp_path / "pyproject.toml").write_text(
+            '[project]\nname = "demo"\nversion = "0.1.0"\n'
+            '[tool.crossfire]\n'
+            'target = "cdna"\n'
+            'ignore = ["CF-LIB-001"]\n'
+            'exclude = ["vendor/**"]\n',
+            encoding="utf-8",
+        )
+        vendor_dir = tmp_path / "vendor"
+        vendor_dir.mkdir()
+        (vendor_dir / "third_party.cu").write_text("#define WARP_SIZE 32\n", encoding="utf-8")
+        (tmp_path / "kernel.cu").write_text(
+            "#include <cufft.h>\n"
+            "__global__ void k(cudaTextureObject_t t, float *o) {\n"
+            "    o[0] = tex2D<float>(t, 0.5f, 0.5f);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        cfg = load_audit_config(tmp_path)
+        assert cfg.target == "cdna"
+        assert "CF-LIB-001" in cfg.ignore
+        assert "vendor/**" in cfg.exclude
+
+        findings = audit_path(tmp_path)
+        files = {Path(f.file).name for f in findings}
+        ids = {f.rule_id for f in findings}
+        assert "third_party.cu" not in files
+        assert "CF-LIB-001" not in ids
+        assert "CF-CDNA-001" in ids
+        assert all(f.severity == "error" for f in findings if f.rule_id == "CF-CDNA-001")
+
+    def test_crossfire_toml_config_applied(self, tmp_path):
+        (tmp_path / "crossfire.toml").write_text(
+            'target = "rdna"\nignore = ["CF-ATTR-001"]\nexclude = ["build/**"]\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "tex.cu").write_text(
+            "__global__ __launch_bounds__(256, 2) void k(cudaTextureObject_t t, float *o) {\n"
+            "    o[0] = tex2D<float>(t, 0.5f, 0.5f);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        findings = audit_path(tmp_path)
+        assert findings == []
+
+    def test_wave64_auditor_imports_without_loguru_or_cuda_analyzer(self):
+        code = (
+            "import sys\n"
+            "sys.modules['loguru'] = None\n"
+            "sys.modules['crossfire.analyzers.cuda_analyzer'] = None\n"
+            "import crossfire.analyzers.wave64_auditor as wa\n"
+            "res = wa.audit_source('#define WARP_SIZE 32\\n', 'x.cu')\n"
+            "assert res and res[0].rule_id == 'CF-W64-001'\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            check=False,
+            env=os.environ.copy(),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert proc.returncode == 0, f"stderr={proc.stderr!r} stdout={proc.stdout!r}"
+

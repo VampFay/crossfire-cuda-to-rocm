@@ -77,9 +77,22 @@ def _handle_audit(args: argparse.Namespace) -> int:
         sys.stderr.write(f"Error: path not found: {', '.join(missing)}\n")
         return 2
 
+    ignore_rules: list[str] = []
+    for raw_item in args.ignore or []:
+        for part in str(raw_item).split(","):
+            cleaned = part.strip().upper()
+            if cleaned:
+                ignore_rules.append(cleaned)
+
     findings: list[Any] = []
     for target in targets:
-        findings.extend(audit_path(target))
+        findings.extend(
+            audit_path(
+                target,
+                target=args.target,
+                ignore_rules=ignore_rules or None,
+            )
+        )
 
     formatters = {
         "terminal": format_terminal,
@@ -504,6 +517,19 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("error", "warning", "none"),
         default="error",
         help="Minimum finding severity that triggers a non-zero exit code (default: error)",
+    )
+    audit_parser.add_argument(
+        "--target",
+        choices=("cdna", "rdna", "all"),
+        default=None,
+        help="Target AMD GPU family (cdna, rdna, or all; defaults to config or all)",
+    )
+    audit_parser.add_argument(
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="RULE_ID[,RULE_ID]",
+        help="Rule ID(s) to ignore (comma-separated or repeated)",
     )
     audit_parser.set_defaults(handler=_handle_audit)
 

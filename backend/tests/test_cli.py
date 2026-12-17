@@ -143,6 +143,69 @@ def test_cli_audit_output_file(tmp_path):
     assert len(findings) >= 1
 
 
+@pytest.mark.skipif(not HAS_WAVE64_AUDITOR, reason="wave64_auditor module not yet merged")
+def test_cli_audit_target_cdna_vs_rdna_and_ignore(tmp_path):
+    """crossfire audit --target cdna|rdna and --ignore filter findings and exit codes."""
+    cu_file = tmp_path / "tex.cu"
+    cu_file.write_text(
+        "__global__ void k(cudaTextureObject_t t, float *o) {\n"
+        "    o[0] = tex2D<float>(t, 0.5f, 0.5f);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    cdna_out = tmp_path / "cdna.json"
+    rc_cdna = main(
+        [
+            "audit",
+            str(cu_file),
+            "--target",
+            "cdna",
+            "--format",
+            "json",
+            "--output",
+            str(cdna_out),
+            "--fail-on",
+            "error",
+        ]
+    )
+    assert rc_cdna == 1
+    cdna_data = json.loads(cdna_out.read_text(encoding="utf-8"))
+    assert any(f["rule_id"] == "CF-CDNA-001" and f["severity"] == "error" for f in cdna_data["findings"])
+
+    rdna_out = tmp_path / "rdna.json"
+    rc_rdna = main(
+        [
+            "audit",
+            str(cu_file),
+            "--target",
+            "rdna",
+            "--format",
+            "json",
+            "--output",
+            str(rdna_out),
+            "--fail-on",
+            "error",
+        ]
+    )
+    assert rc_rdna == 0
+    rdna_data = json.loads(rdna_out.read_text(encoding="utf-8"))
+    assert rdna_data["findings"] == []
+
+    rc_ignored = main(
+        [
+            "audit",
+            str(cu_file),
+            "--target",
+            "cdna",
+            "--ignore",
+            "CF-CDNA-001",
+            "--fail-on",
+            "error",
+        ]
+    )
+    assert rc_ignored == 0
+
+
 def test_cli_port_no_sandbox_auto_writes_hip(tmp_path, capsys):
     """crossfire port --no-sandbox translates sample CUDA to a .hip file."""
     out_hip = tmp_path / "vector_add.hip"
