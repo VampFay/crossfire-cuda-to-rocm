@@ -1,0 +1,491 @@
+"""Command-line interface for Crossfire (crossfire-rocm).
+
+Uses only the Python standard library for argument parsing and lazy-imports
+heavy subcommand dependencies so ``crossfire --version`` and
+``crossfire audit`` execute with zero GPU and zero API keys required.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import inspect
+import json
+import logging
+import os
+import sys
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from app import __version__
+
+PROVIDER_CHOICES = (
+    "auto",
+    "anthropic",
+    "vllm",
+    "fireworks",
+    "ollama",
+    "openai",
+    "gemini",
+)
+
+
+def _write_output(content: str, output_path: str | None) -> None:
+    """Write CLI output to a file path or stdout."""
+    if output_path and output_path != "-":
+        target = Path(output_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    else:
+        sys.stdout.write(content)
+        if not content.endswith("\n"):
+            sys.stdout.write("\n")
+
+
+def _finding_severity(finding: Any) -> str:
+    """Extract normalized lowercase severity from a finding object or dict."""
+    if isinstance(finding, dict):
+        return str(finding.get("severity", "")).lower()
+    return str(getattr(finding, "severity", "")).lower()
+
+
+def _should_fail(findings: Sequence[Any], fail_on: str) -> bool:
+    """Return True if any finding meets the configured --fail-on threshold."""
+    if fail_on == "none":
+        return False
+    severities = {_finding_severity(f) for f in findings}
+    if fail_on == "error":
+        return "error" in severities
+    if fail_on == "warning":
+        return bool(severities & {"error", "warning"})
+    return False
+
+
+def _handle_audit(args: argparse.Namespace) -> int:
+    """Execute ``crossfire audit`` against one or more paths."""
+    from app.analyzers.wave64_auditor import (
+        audit_path,
+        format_json,
+        format_sarif,
+        format_terminal,
+    )
+
+    targets = [Path(p) for p in args.paths]
+    missing = [str(p) for p in targets if not p.exists()]
+    if missing:
+        sys.stderr.write(f"Error: path not found: {', '.join(missing)}\n")
+        return 2
+
+    findings: list[Any] = []
+    for target in targets:
+        findings.extend(audit_path(target))
+
+    formatters = {
+        "terminal": format_terminal,
+        "json": format_json,
+        "sarif": format_sarif,
+    }
+    rendered = formatters[args.format](findings)
+    _write_output(rendered, args.output)
+
+    return 1 if _should_fail(findings, args.fail_on) else 0
+
+
+def _default_hip_output(source_path: Path) -> Path:
+    """Compute default .hip output path next to the input file."""
+    if source_path.suffix == ".hip":
+        return source_path.with_name(f"{source_path.stem}.ported.hip")
+    return source_path.with_suffix(".hip")
+
+
+def _retrieve_rag_context(cuda_source: str) -> str:
+    """Best-effort RAG context lookup; returns empty string when unavailable."""
+    try:
+        from app.config import settings
+        from app.rag.retriever import RAGRetriever
+
+        retriever = RAGRetriever()
+        chunks = retriever.retrieve(cuda_source, top_k=settings.rag_top_k)
+        return "\n\n---\n\n".join(chunks)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def _port_no_sandbox(
+    cuda_source: str,
+    filename: str,
+    provider: str,
+) -> tuple[str, dict[str, Any]]:
+    """Translate CUDA to HIP without Docker/GPU sandbox execution."""
+    os.environ["ALLOW_STUB_SANDBOX"] = "true"
+    rag_context = _retrieve_rag_context(cuda_source)
+
+    if provider != "auto":
+        from app.models.registry import ProviderRegistry
+
+        client = ProviderRegistry().get_client(provider=provider)
+        response = await client.translate(cuda_source, rag_context=rag_context)
+        return response.code, {
+            "provider": provider,
+            "model": response.model_name or provider,
+            "strategy": "llm",
+            "stub_mode": response.used_stub,
+            "tokens_used": response.tokens_used,
+            "cost_usd": response.cost_usd,
+            "sandbox": "disabled",
+        }
+
+    # In auto mode without sandbox, try ProviderRegistry first if configured
+    # with a real (non-stub) backend, otherwise fall back to deterministic HIPIFY.
+    try:
+        from app.models.registry import ProviderRegistry
+
+        client = ProviderRegistry().get_client(provider="auto")
+        response = await client.translate(cuda_source, rag_context=rag_context)
+        if response.code and not response.used_stub:
+            return response.code, {
+                "provider": "auto",
+                "model": response.model_name or "auto",
+                "strategy": "llm",
+                "stub_mode": False,
+                "tokens_used": response.tokens_used,
+                "cost_usd": response.cost_usd,
+                "sandbox": "disabled",
+            }
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).debug("Auto provider lookup fell back to HIPIFY: %s", exc)
+
+    from app.migration.hipify_adapter import hipify_file
+
+    hipified = await hipify_file(cuda_source, filename)
+    if hipified is None:
+        raise RuntimeError("No LLM provider available and HIPIFY returned no output.")
+
+    return hipified, {
+        "provider": "hipify",
+        "model": "deterministic",
+        "strategy": "mechanical",
+        "stub_mode": False,
+        "tokens_used": 0,
+        "cost_usd": 0.0,
+        "sandbox": "disabled",
+    }
+
+
+def _handle_port(args: argparse.Namespace) -> int:
+    """Execute ``crossfire port`` on a CUDA source file."""
+    source_path = Path(args.file)
+    if not source_path.is_file():
+        sys.stderr.write(f"Error: source file not found: {source_path}\n")
+        return 2
+
+    cuda_source = source_path.read_text(encoding="utf-8")
+    out_target = args.output or str(_default_hip_output(source_path))
+
+    if args.no_sandbox:
+        try:
+            translated_code, summary = asyncio.run(
+                _port_no_sandbox(cuda_source, source_path.name, args.provider)
+            )
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write(f"Error porting {source_path}: {exc}\n")
+            return 1
+        success = bool(translated_code.strip())
+    else:
+        from app.agents.graph import run_agent
+
+        if args.provider != "auto":
+            os.environ["CROSSFIRE_PROVIDER"] = args.provider
+
+        job_id = f"cli-{uuid.uuid4().hex[:8]}"
+        kwargs: dict[str, Any] = {
+            "job_id": job_id,
+            "cuda_source": cuda_source,
+            "filename": source_path.name,
+            "force_remote": args.provider not in ("auto", "vllm", "ollama"),
+            "max_iterations": args.max_iters,
+        }
+        if "provider" in inspect.signature(run_agent).parameters:
+            kwargs["provider"] = args.provider
+
+        result = asyncio.run(run_agent(**kwargs))
+        translated_code = result.translated_code or ""
+        success = result.status.value == "done"
+        summary = {
+            "job_id": result.job_id,
+            "status": result.status.value,
+            "verification_level": result.verification_level.value,
+            "provider": args.provider,
+            "iterations": len(result.iterations),
+            "tokens_used": result.total_tokens,
+            "cost_usd": result.total_cost_usd,
+            "stub_mode": result.stub_mode,
+        }
+
+    if translated_code:
+        _write_output(translated_code, out_target)
+    if out_target != "-":
+        summary["output"] = out_target
+        sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+
+    return 0 if success else 1
+
+
+def _load_verify_fixtures(
+    hip_path: Path,
+    baseline_arg: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Load inputs and expected baseline outputs for ``crossfire verify``."""
+    baselines_dir = Path(__file__).resolve().parent.parent.parent / "samples" / "baselines"
+    stem = hip_path.stem
+
+    inputs: dict[str, Any] = {"N": 1024, "seed": 42}
+    inputs_file = baselines_dir / f"{stem}_inputs.json"
+    if inputs_file.is_file():
+        inputs = json.loads(inputs_file.read_text(encoding="utf-8"))
+
+    baseline_outputs: dict[str, Any] = {}
+    if baseline_arg:
+        raw = json.loads(Path(baseline_arg).read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and "outputs" in raw and isinstance(raw["outputs"], dict):
+            baseline_outputs = raw["outputs"]
+            if isinstance(raw.get("inputs"), dict):
+                inputs = raw["inputs"]
+        elif isinstance(raw, dict):
+            baseline_outputs = raw
+    else:
+        outputs_file = baselines_dir / f"{stem}_outputs.json"
+        if outputs_file.is_file():
+            baseline_outputs = json.loads(outputs_file.read_text(encoding="utf-8"))
+
+    return inputs, baseline_outputs
+
+
+async def _run_verify(
+    hip_path: Path,
+    baseline_arg: str | None,
+    arch: str,
+) -> tuple[dict[str, Any], bool]:
+    """Compile, run, and optionally diff a HIP file in SandboxClient."""
+    from app.config import settings
+    from app.sandbox.compiler import SandboxClient
+
+    os.environ["PYTORCH_ROCM_ARCH"] = arch
+    settings.pytorch_rocm_arch = arch
+
+    hip_source = hip_path.read_text(encoding="utf-8")
+    inputs, baseline_outputs = _load_verify_fixtures(hip_path, baseline_arg)
+
+    sandbox = SandboxClient()
+    use_direct = not sandbox.is_available() and sandbox.is_direct_mode()
+
+    compile_result = (
+        await sandbox.compile_direct(hip_source, filename=hip_path.name)
+        if use_direct
+        else await sandbox.compile(hip_source, filename=hip_path.name)
+    )
+
+    run_result = None
+    diff_result = None
+
+    if compile_result.success and compile_result.binary_path:
+        try:
+            run_result = (
+                await sandbox.run_direct(
+                    compile_result.binary_path,
+                    inputs,
+                    timeout=settings.sandbox_timeout,
+                )
+                if use_direct
+                else await sandbox.run(
+                    compile_result.binary_path,
+                    inputs,
+                    timeout=settings.sandbox_timeout,
+                )
+            )
+        finally:
+            if hasattr(sandbox, "_cleanup_files"):
+                sandbox._cleanup_files(compile_result.binary_path)
+
+        if run_result.success and baseline_outputs:
+            diff_result = sandbox.diff(
+                run_result.outputs or {},
+                baseline_outputs,
+                threshold=settings.agent_diff_threshold,
+                baseline_source="signed_artifact" if baseline_arg else "analytical",
+            )
+
+    verified = (
+        compile_result.success
+        and run_result is not None
+        and run_result.success
+        and (diff_result.success if baseline_outputs else True)
+    )
+
+    payload: dict[str, Any] = {
+        "file": str(hip_path),
+        "arch": arch,
+        "success": verified,
+        "compile": compile_result.model_dump(mode="json"),
+        "run": run_result.model_dump(mode="json") if run_result is not None else None,
+        "diff": diff_result.model_dump(mode="json") if diff_result is not None else None,
+    }
+    return payload, verified
+
+
+def _handle_verify(args: argparse.Namespace) -> int:
+    """Execute ``crossfire verify`` on a HIP file."""
+    hip_path = Path(args.hip_file)
+    if not hip_path.is_file():
+        sys.stderr.write(f"Error: HIP file not found: {hip_path}\n")
+        return 2
+    if args.baseline and not Path(args.baseline).is_file():
+        sys.stderr.write(f"Error: baseline file not found: {args.baseline}\n")
+        return 2
+
+    payload, verified = asyncio.run(_run_verify(hip_path, args.baseline, args.arch))
+    sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+    return 0 if verified else 1
+
+
+def _handle_serve(args: argparse.Namespace) -> int:
+    """Execute ``crossfire serve`` to launch the FastAPI server."""
+    import uvicorn
+
+    uvicorn.run("app.main:app", host=args.host, port=args.port)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct the top-level ArgumentParser for ``crossfire``."""
+    parser = argparse.ArgumentParser(
+        prog="crossfire",
+        description="Crossfire — CUDA-to-ROCm Wave64 auditor, translation agent, and verifier",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"crossfire-rocm {__version__}",
+    )
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # audit
+    audit_parser = subparsers.add_parser(
+        "audit",
+        help="Audit CUDA/HIP source files for Wave64 & ROCm portability hazards",
+    )
+    audit_parser.add_argument(
+        "paths",
+        nargs="+",
+        metavar="PATH",
+        help="File(s) or directory(ies) to audit",
+    )
+    audit_parser.add_argument(
+        "--format",
+        choices=("terminal", "json", "sarif"),
+        default="terminal",
+        help="Output format (default: terminal)",
+    )
+    audit_parser.add_argument(
+        "--output",
+        metavar="FILE",
+        default=None,
+        help="Write output to FILE instead of stdout",
+    )
+    audit_parser.add_argument(
+        "--fail-on",
+        choices=("error", "warning", "none"),
+        default="error",
+        help="Minimum finding severity that triggers a non-zero exit code (default: error)",
+    )
+    audit_parser.set_defaults(handler=_handle_audit)
+
+    # port
+    port_parser = subparsers.add_parser(
+        "port",
+        help="Translate a CUDA file to ROCm HIP",
+    )
+    port_parser.add_argument("file", help="Path to the CUDA (.cu/.cuh) source file")
+    port_parser.add_argument(
+        "--provider",
+        choices=PROVIDER_CHOICES,
+        default="auto",
+        help="LLM provider to use (default: auto)",
+    )
+    port_parser.add_argument(
+        "--output",
+        metavar="FILE",
+        default=None,
+        help="Output .hip file path (default: <input>.hip)",
+    )
+    port_parser.add_argument(
+        "--max-iters",
+        type=int,
+        default=5,
+        metavar="N",
+        help="Maximum repair iterations in agent mode (default: 5)",
+    )
+    port_parser.add_argument(
+        "--no-sandbox",
+        action="store_true",
+        help="Skip Docker/GPU compile-run-diff loop and translate only",
+    )
+    port_parser.set_defaults(handler=_handle_port)
+
+    # verify
+    verify_parser = subparsers.add_parser(
+        "verify",
+        help="Compile, run, and numerically diff a HIP file in the ROCm sandbox",
+    )
+    verify_parser.add_argument("hip_file", help="Path to the .hip file to verify")
+    verify_parser.add_argument(
+        "--baseline",
+        metavar="JSON",
+        default=None,
+        help="Path to baseline outputs JSON (or {inputs, outputs} fixture)",
+    )
+    verify_parser.add_argument(
+        "--arch",
+        default="gfx942",
+        help="Target AMD GPU architecture (default: gfx942)",
+    )
+    verify_parser.set_defaults(handler=_handle_verify)
+
+    # serve
+    serve_parser = subparsers.add_parser(
+        "serve",
+        help="Start the Crossfire FastAPI server",
+    )
+    serve_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bind address (default: 127.0.0.1)",
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=8000,
+        help="Bind port (default: 8000)",
+    )
+    serve_parser.set_defaults(handler=_handle_serve)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint registered as ``crossfire = app.cli:main``."""
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        if exc.code is None:
+            return 0
+        return exc.code if isinstance(exc.code, int) else 1
+
+    return int(args.handler(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

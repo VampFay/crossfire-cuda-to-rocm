@@ -44,6 +44,9 @@ all = [
     "crossfire-rocm[server,rag,dev]",
 ]
 
+[project.scripts]
+crossfire = "app.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["backend"]
 include = ["app*"]
