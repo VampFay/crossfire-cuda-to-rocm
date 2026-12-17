@@ -51,18 +51,24 @@ Beyond simple syntactic substitutions, you must handle semantic mapping:
 - `PYBIND11_MODULE` → unchanged
 - `TORCH_CHECK(x.is_cuda(), ...)` → unchanged
 
-### Warp Primitives
-- `__shfl_down_sync(mask, val, offset)` → `__shfl_down_sync(mask, val, offset)` (HIP supports this exact syntax)
-- `__shfl_up_sync`, `__shfl_xor_sync`, `__shfl_sync` → all unchanged in HIP
-- `__any_sync`, `__all_sync`, `__ballot_sync` → unchanged
+### Warp Primitives (Wave64-Safe HIP for MI300X / CDNA)
+- AMD MI300X uses **Wave64 (`warpSize == 64`)**, NOT NVIDIA's Warp32 (`32`). Leaving `0xFFFFFFFF` or `offset = 16` unchanged produces wrong results on lanes 32–63!
+- Replace hardcoded `32` / `16` warp constants with `warpSize`:
+  - `for (int offset = warpSize / 2; offset > 0; offset /= 2)` (NOT `offset = 16`)
+  - `int lane = tid % warpSize; int warp = tid / warpSize;` (NOT `32`)
+- Use 64-bit masks (`uint64_t` / `0xFFFFFFFFFFFFFFFFULL` or `~0ULL`) for `__shfl_*_sync`, `__any_sync`, `__all_sync`, and `__ballot_sync`:
+  - `uint64_t ballot = __ballot_sync(0xFFFFFFFFFFFFFFFFULL, pred);` (NEVER `unsigned int` / `0xFFFFFFFF`, which truncates the upper 32 lanes on Wave64!)
+  - `val += __shfl_down_sync(0xFFFFFFFFFFFFFFFFULL, val, offset);`
 
-### Textures (use texture objects)
+### Textures (use HIP Runtime API texture objects)
 - CUDA texture objects work in HIP via `hipTextureObject_t`
 - `cudaTextureObject_t` → `hipTextureObject_t`
 - `cudaCreateTextureObject` → `hipCreateTextureObject`
 - `cudaDestroyTextureObject` → `hipDestroyTextureObject`
-- `cudaResourceDesc` → `HIP_RESOURCE_DESC`
-- `cudaTextureDesc` → `HIP_TEXTURE_DESC`
+- `cudaResourceDesc` → `hipResourceDesc` (HIP Runtime API struct; do NOT use driver-API `HIP_RESOURCE_DESC`)
+- `cudaTextureDesc` → `hipTextureDesc` (HIP Runtime API struct; do NOT use driver-API `HIP_TEXTURE_DESC`)
+- `cudaResourceTypePitch2D` → `hipResourceTypePitch2D`, `cudaCreateChannelDesc<float>()` → `hipCreateChannelDesc<float>()`
+- `cudaAddressModeClamp` → `hipAddressModeClamp`, `cudaFilterModePoint` → `hipFilterModePoint`, `cudaReadModeElementType` → `hipReadModeElementType`
 - `tex2D<float>(tex, x, y)` → unchanged (HIP supports this)
 
 ## Translation Rules (apply faithfully)

@@ -48,11 +48,16 @@ If shared_mem and stream are omitted in CUDA (e.g., `kernel<<<blocks, threads>>>
 - `#include <cuda_runtime.h>` → `#include <hip/hip_runtime.h>`
 - `#include <cuda.h>` → `#include <hip/hip_runtime.h>`
 
-### Kernels (preserve as-is)
+### Kernels (preserve as-is, except Wave64-safe warp primitives)
 - `__global__`, `__device__`, `__shared__`, `__host__` → unchanged
 - `blockIdx`, `blockDim`, `threadIdx`, `gridDim` → unchanged
 - `__syncthreads()`, `__threadfence()` → unchanged
-- `__shfl_up_sync`, `__shfl_down_sync`, `__shfl_xor_sync`, `__shfl_sync` → unchanged (HIP supports these)
+- **Wave64 warp safety (CRITICAL for AMD MI300X / CDNA3)**:
+  - AMD MI300X executes 64 threads per wavefront (`warpSize == 64`), NOT NVIDIA's 32-thread warp!
+  - NEVER hardcode `offset = 16`, `WARP_SIZE 32`, or `0xFFFFFFFF` / `uint32_t` lane masks.
+  - Use `warpSize` dynamically: `for (int offset = warpSize / 2; offset > 0; offset /= 2)` and `tid % warpSize` / `tid / warpSize`.
+  - Use `uint64_t` for `__ballot_sync` return values and lane masks (`0xFFFFFFFFFFFFFFFFULL` or `~0ULL`), NEVER `unsigned int` or `0xFFFFFFFF` (which drops lanes 32–63 on Wave64).
+  - Size per-warp shared memory arrays for Wave64 or `blockDim.x / warpSize` (at least `64` / `BLOCK_SIZE / 32` is safe, or index with `warpSize`).
 
 ## Output Format
 

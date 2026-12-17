@@ -15,6 +15,7 @@ import asyncio
 import os
 import re
 import shutil
+import signal
 import tempfile
 import uuid
 from pathlib import Path
@@ -22,39 +23,55 @@ from pathlib import Path
 from loguru import logger
 
 
-def _find_hipify() -> str | None:
-    """Find hipify-clang or hipify-perl on PATH."""
+def _find_hipify_candidates() -> list[str]:
+    """Return available hipify binaries in preference order (hipify-clang, then hipify-perl)."""
+    candidates: list[str] = []
     for tool in ["hipify-clang", "hipify-perl"]:
         path = shutil.which(tool)
-        if path:
-            return path
-    for candidate in ["/opt/rocm/bin/hipify-clang", "/opt/rocm/hipify/bin/hipify-clang"]:
-        if os.path.exists(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return None
+        if path and path not in candidates:
+            candidates.append(path)
+    for fallback in [
+        "/opt/rocm/bin/hipify-clang",
+        "/opt/rocm/hipify/bin/hipify-clang",
+        "/opt/rocm/bin/hipify-perl",
+        "/opt/rocm/hipify/bin/hipify-perl",
+    ]:
+        if os.path.exists(fallback) and os.access(fallback, os.X_OK) and fallback not in candidates:
+            candidates.append(fallback)
+    return candidates
+
+
+def _find_hipify() -> str | None:
+    """Find hipify-clang or hipify-perl on PATH."""
+    candidates = _find_hipify_candidates()
+    return candidates[0] if candidates else None
 
 
 async def hipify_file(cuda_source: str, filename: str = "input.cu") -> str | None:
     """
     Translate CUDA to HIP deterministically.
 
-    Tries hipify-clang first (AST-based). If that fails (e.g., missing CUDA
-    headers), falls back to regex_hipify. Only returns None if both fail.
+    Tries hipify-clang first (AST-based), then hipify-perl if available,
+    then falls back to regex_hipify. Only returns None if all fail.
 
     Returns:
-        HIP source code, or None if both methods failed.
+        HIP source code, or None if all methods failed.
     """
-    hipify_bin = _find_hipify()
+    candidates = _find_hipify_candidates()
+    # Preserve compatibility if a caller/test monkeypatches _find_hipify directly
+    primary = _find_hipify()
+    if primary and primary not in candidates:
+        candidates.insert(0, primary)
 
-    # Try hipify-clang first
-    if hipify_bin is not None:
+    for hipify_bin in candidates:
         result = await _try_hipify_clang(hipify_bin, cuda_source, filename)
         if result is not None:
-            logger.info("HIPIFY: hipify-clang succeeded")
+            logger.info(f"HIPIFY: {Path(hipify_bin).name} succeeded")
             return result
-        logger.warning("HIPIFY: hipify-clang failed, falling back to regex_hipify")
-    else:
-        logger.debug("HIPIFY: hipify-clang not on PATH, using regex fallback")
+        logger.warning(f"HIPIFY: {Path(hipify_bin).name} failed, trying next fallback")
+
+    if not candidates:
+        logger.debug("HIPIFY: neither hipify-clang nor hipify-perl on PATH, using regex fallback")
 
     # Fallback: regex_hipify (always works, no CUDA headers needed)
     try:
@@ -86,13 +103,14 @@ async def _try_hipify_clang(
         logger.warning(f"HIPIFY: failed to write temp file: {e}")
         return None
 
+    proc = None
     try:
-        if "hipify-clang" in hipify_bin:
+        is_clang = "hipify-clang" in Path(hipify_bin).name
+        if is_clang:
             cmd = [
                 hipify_bin,
                 str(in_path),
                 "-o", str(out_path),
-                "--no-cuda-include",
             ]
         else:
             cmd = [hipify_bin, str(in_path)]
@@ -101,15 +119,16 @@ async def _try_hipify_clang(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
 
         if proc.returncode != 0:
             err = stderr.decode(errors="replace")[:500]
-            logger.warning(f"HIPIFY: hipify-clang failed (rc={proc.returncode}): {err}")
+            logger.warning(f"HIPIFY: {Path(hipify_bin).name} failed (rc={proc.returncode}): {err}")
             return None
 
-        if "hipify-clang" in hipify_bin:
+        if is_clang:
             if out_path.exists():
                 hip_source = out_path.read_text()
             else:
@@ -138,12 +157,21 @@ async def _try_hipify_clang(
                 hip_source = "#include <hip/hip_runtime.h>\n" + hip_source
 
         logger.info(
-            f"HIPIFY: hipify-clang success: {len(cuda_source)} → {len(hip_source)} chars"
+            f"HIPIFY: {Path(hipify_bin).name} success: {len(cuda_source)} → {len(hip_source)} chars"
         )
         return hip_source
 
     except TimeoutError:
-        logger.warning("HIPIFY: hipify-clang timed out (30s)")
+        logger.warning(f"HIPIFY: {Path(hipify_bin).name} timed out (30s)")
+        if proc is not None and proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                await proc.wait()
+            except ProcessLookupError:
+                pass
         return None
     except OSError as e:
         logger.warning(f"HIPIFY: hipify-clang exception: {e}")
@@ -246,8 +274,31 @@ CUDA_HIP_SWAPS: list[tuple[str, str]] = [
     ("cudnnSetStream", "miopenSetStream"),
 
     # Types
+    ("cudaDeviceProp_t", "hipDeviceProp_t"),
     ("cudaDeviceProp", "hipDeviceProp_t"),
+    ("cudaResourceDesc", "hipResourceDesc"),
+    ("cudaTextureDesc", "hipTextureDesc"),
+    ("cudaTextureObject_t", "hipTextureObject_t"),
+    ("cudaCreateTextureObject", "hipCreateTextureObject"),
+    ("cudaDestroyTextureObject", "hipDestroyTextureObject"),
 ]
+
+
+def _compile_swap_patterns(
+    swaps: list[tuple[str, str]],
+) -> tuple[list[tuple[str, str]], list[tuple[re.Pattern[str], str]]]:
+    """Separate header swaps from identifier swaps compiled with word boundaries."""
+    header_swaps: list[tuple[str, str]] = []
+    identifier_patterns: list[tuple[re.Pattern[str], str]] = []
+    for old, new in swaps:
+        if old.startswith("#"):
+            header_swaps.append((old, new))
+        else:
+            identifier_patterns.append((re.compile(rf"\b{re.escape(old)}\b"), new))
+    return header_swaps, identifier_patterns
+
+
+_HEADER_SWAPS, _IDENTIFIER_PATTERNS = _compile_swap_patterns(CUDA_HIP_SWAPS)
 
 
 def regex_hipify(cuda_source: str) -> str:
@@ -258,8 +309,10 @@ def regex_hipify(cuda_source: str) -> str:
     but works reliably for standard CUDA code.
     """
     result = cuda_source
-    for old, new in CUDA_HIP_SWAPS:
+    for old, new in _HEADER_SWAPS:
         result = result.replace(old, new)
+    for pattern, new in _IDENTIFIER_PATTERNS:
+        result = pattern.sub(new, result)
 
     # Kernel launch syntax: kernel<<<blocks, threads>>>(args)
     # HIP supports <<<>>> natively — leave as-is. hipcc accepts it directly.

@@ -27,6 +27,11 @@ from tenacity import (
 
 from app.config import settings
 from app.models.base import BaseModelClient, ModelResponse
+from app.models.vllm_client import (
+    build_translation_messages,
+    compute_output_token_budget,
+    extract_code_block,
+)
 
 # ============================================================
 # Prompt loading
@@ -108,25 +113,30 @@ class FireworksClient(BaseModelClient):
         else:
             system_prompt = self._simple_prompt or self._complex_prompt
 
-        # Format prompt
-        system = system_prompt.replace("{{RAG_CONTEXT}}", rag_context)
+        messages = build_translation_messages(
+            model=self.model,
+            system_prompt=system_prompt,
+            cuda_source=cuda_source,
+            rag_context=rag_context,
+            error_feedback=error_feedback,
+        )
+        max_output = compute_output_token_budget(
+            messages,
+            requested_max_tokens=settings.fireworks_max_tokens,
+            model=self.model,
+        )
 
-        user = f"Translate this CUDA code to ROCm/HIP:\n\n```cuda\n{cuda_source}\n```"
-
-        if error_feedback:
-            user += f"\n\nPrevious attempt failed. Fix these issues:\n```\n{error_feedback}\n```"
-
-        logger.debug(f"Fireworks translate: model={self.model}, system_prompt={len(system)} chars")
+        logger.debug(
+            f"Fireworks translate: model={self.model}, messages={len(messages)}, "
+            f"chars={sum(len(m['content']) for m in messages)}, max_tokens={max_output}"
+        )
 
         # Call API
         response = await self.client.chat.completions.create(
             model=self.model,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
+            messages=messages,
             temperature=settings.fireworks_temperature,
-            max_tokens=settings.fireworks_max_tokens,
+            max_tokens=max_output,
         )
 
         tokens_used = 0
@@ -163,17 +173,8 @@ class FireworksClient(BaseModelClient):
         )
 
     def _extract_code(self, content: str) -> str:
-        """Extract code from markdown code blocks in the response."""
-        import re
-
-        # Try to extract from ```cpp ... ``` or ```hip ... ``` blocks (and variants)
-        pattern = r"```(?:cpp|hip|cuda|c\+\+|c|hip-cpp)?\s*\n(.*?)```"
-        matches = re.findall(pattern, content, re.DOTALL)
-        if matches:
-            return matches[0].strip()
-
-        # If no code block, return the whole content stripped
-        return content.strip()
+        """Extract the largest C++/HIP code block from markdown output."""
+        return extract_code_block(content)
 
 
 # ============================================================
