@@ -388,7 +388,6 @@ footer a { margin: 0 8px; }
 <script>
 const API = '';
 let currentJobId = null;
-let ws = null;
 
 // ===== Init =====
 async function init() {
@@ -454,21 +453,19 @@ async function loadStats() {
     document.getElementById('statTotalSub').textContent = `${s.storage} store`;
     document.getElementById('statVerified').textContent = verified;
     document.getElementById('statVerifiedSub').textContent = `${((total>0?verified/total:0)*100).toFixed(0)}% verified`;
-    // fetch recent jobs for median error + latency
-    const jobsRes = await fetch(`${API}/api/jobs?limit=50`);
-    const jobs = await jobsRes.json();
-    const done = jobs.filter(j => j.diff && j.diff.success && j.diff.max_abs_error != null);
-    if (done.length > 0) {
-      const errors = done.map(j => j.diff.max_abs_error).sort((a,b)=>a-b);
-      const med = errors[Math.floor(errors.length/2)];
-      document.getElementById('statError').textContent = med < 1e-10 ? '0.0' : med.toExponential(1);
-      const lats = jobs.filter(j=>j.total_latency_ms>0).map(j=>j.total_latency_ms).sort((a,b)=>a-b);
-      if (lats.length > 0) {
-        const medLat = lats[Math.floor(lats.length/2)];
-        document.getElementById('statLatency').textContent = medLat < 1000 ? `${medLat}ms` : `${(medLat/1000).toFixed(1)}s`;
-      }
+
+    if (s.median_max_error != null) {
+      document.getElementById('statError').textContent =
+        s.median_max_error < 1e-10 ? '0.0' : Number(s.median_max_error).toExponential(1);
     } else {
       document.getElementById('statError').textContent = '—';
+    }
+
+    if (s.median_latency_ms != null && s.median_latency_ms > 0) {
+      const medLat = Number(s.median_latency_ms);
+      document.getElementById('statLatency').textContent =
+        medLat < 1000 ? `${Math.round(medLat)}ms` : `${(medLat / 1000).toFixed(1)}s`;
+    } else {
       document.getElementById('statLatency').textContent = '—';
     }
   } catch (e) { console.error('loadStats:', e); }
@@ -538,35 +535,11 @@ async function doTranslate() {
     console.error('translate error:', e);
     addStatusLine('ERROR: ' + e.message, true);
     stopElapsedTimer();
-    document.getElementById('outputBody').innerHTML = `<div class="placeholder"><p style="color:var(--red)">Error: ${e.message}</p></div>`;
+    document.getElementById('outputBody').innerHTML = `<div class="placeholder"><p style="color:var(--red)">Error: ${escapeHtml(e.message)}</p></div>`;
     btn.disabled = false; btn.textContent = 'Translate';
     indText.textContent = 'error';
     ind.classList.remove('connected');
   }
-}
-
-function connectWS(jobId) {
-  const wsUrl = `ws://${window.location.host}/ws/jobs/${jobId}`;
-  ws = new WebSocket(wsUrl);
-  const ind = document.getElementById('wsIndicator');
-  const indText = document.getElementById('wsText');
-  ws.onopen = () => { ind.classList.add('connected'); indText.textContent = 'connected'; };
-  ws.onclose = () => { ind.classList.remove('connected'); indText.textContent = 'disconnected'; };
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.type === 'status') {
-      addStatusLine(`[${msg.data.state}] iteration ${msg.data.iteration || 0}`);
-    } else if (msg.type === 'result') {
-      renderResult(msg.data);
-      addStatusLine('[done] result received');
-      document.getElementById('translateBtn').disabled = false;
-      document.getElementById('translateBtn').textContent = 'Translate';
-      loadStats();
-    } else if (msg.type === 'error') {
-      addStatusLine('[error] ' + (msg.data.message || 'unknown'), true);
-    }
-  };
-  ws.onerror = () => { indText.textContent = 'error'; };
 }
 
 function addStatusLine(text, isError) {
@@ -574,8 +547,11 @@ function addStatusLine(text, isError) {
   const line = document.createElement('div');
   line.className = 'status-line';
   if (isError) line.style.color = 'var(--red)';
-  const t = new Date().toLocaleTimeString();
-  line.innerHTML = `<span class="time">${t}</span>${text}`;
+  const timeSpan = document.createElement('span');
+  timeSpan.className = 'time';
+  timeSpan.textContent = new Date().toLocaleTimeString();
+  line.appendChild(timeSpan);
+  line.appendChild(document.createTextNode(String(text)));
   div.appendChild(line);
   div.scrollTop = div.scrollHeight;
 }
@@ -642,7 +618,8 @@ function renderResult(r) {
 
   // Verification badge
   const vl = r.verification_level || 'analyzed';
-  html += `<div class="verification-badge vl-${vl}"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>${vlLabels[vl] || vl}</div>`;
+  const safeVlClass = Object.prototype.hasOwnProperty.call(vlLabels, vl) ? vl : 'analyzed';
+  html += `<div class="verification-badge vl-${safeVlClass}"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>${escapeHtml(vlLabels[vl] || vl)}</div>`;
 
   // Status timeline (only if not cache hit)
   if (!r.cache_hit && r.iterations && r.iterations.length > 0) {
@@ -683,20 +660,20 @@ function renderResult(r) {
     html += '<div class="iterations">';
     r.iterations.forEach(it => {
       const stratClass = it.strategy === 'mechanical' ? 'strat-mechanical' : it.strategy === 'agent_repaired' ? 'strat-agent_repaired' : 'strat-llm_only';
+      const stratLabel = escapeHtml((it.strategy || 'llm_only').replace(/_/g, ' '));
       html += `<div class="iter-card">
         <div class="iter-head">
-          <span class="iter-num">Iteration ${it.iteration}</span>
-          <span class="iter-strat ${stratClass}">${it.strategy.replace(/_/g,' ')}</span>
+          <span class="iter-num">Iteration ${escapeHtml(it.iteration)}</span>
+          <span class="iter-strat ${stratClass}">${stratLabel}</span>
         </div>
         <div class="iter-grid">
-          <div>Model: ${it.model_used}</div>
+          <div>Model: ${escapeHtml(it.model_used)}</div>
           <div class="${it.compile_success?'ok':'fail'}">${it.compile_success?'✓':'✗'} compile</div>
           <div class="${it.run_success?'ok':'fail'}">${it.run_success?'✓':'✗'} run</div>
           <div class="${it.diff_success?'ok':'fail'}">${it.diff_success?'✓':'✗'} diff</div>
-          <div>${it.tokens_used} tok</div>
-          <div>$${it.cost_usd.toFixed(4)}</div>
-          <div>${it.latency_ms}ms</div>
-          <div>${it.model_used}</div>
+          <div>${escapeHtml(it.tokens_used)} tok</div>
+          <div>$${Number(it.cost_usd || 0).toFixed(4)}</div>
+          <div>${escapeHtml(it.latency_ms)}ms</div>
         </div>
       </div>`;
     });
@@ -713,14 +690,14 @@ function renderResult(r) {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
           ${a.stub_mode ? 'Execution Provenance — DEMO MODE' : 'Execution Provenance — Real Hardware'}
         </div>
-        <span class="mono" style="font-size:11px;color:var(--text-2)">${a.captured_at || ''}</span>
+        <span class="mono" style="font-size:11px;color:var(--text-2)">${escapeHtml(a.captured_at || '')}</span>
       </div>
       <div class="attestation-grid">
-        <div><span class="key">GPU:</span> ${a.gpu_model || '—'}</div>
-        <div><span class="key">Arch:</span> ${a.architecture || '—'}</div>
-        <div><span class="key">ROCm:</span> ${a.rocm_version ? a.rocm_version.slice(0,40) : '—'}</div>
-        <div><span class="key">hipcc:</span> ${a.hipcc_version ? a.hipcc_version.slice(0,40) : '—'}</div>
-        <div style="grid-column:1/-1"><span class="key">Flags:</span> ${(a.compiler_flags||[]).join(' ')}</div>
+        <div><span class="key">GPU:</span> ${escapeHtml(a.gpu_model || '—')}</div>
+        <div><span class="key">Arch:</span> ${escapeHtml(a.architecture || '—')}</div>
+        <div><span class="key">ROCm:</span> ${escapeHtml(a.rocm_version ? a.rocm_version.slice(0,40) : '—')}</div>
+        <div><span class="key">hipcc:</span> ${escapeHtml(a.hipcc_version ? a.hipcc_version.slice(0,40) : '—')}</div>
+        <div style="grid-column:1/-1"><span class="key">Flags:</span> ${escapeHtml((a.compiler_flags||[]).join(' '))}</div>
       </div>
     </div>`;
   }
@@ -729,24 +706,24 @@ function renderResult(r) {
   if (r.diff) {
     const d = r.diff;
     const cls = d.success ? 'success' : 'fail';
-    const errStr = d.max_abs_error != null ? d.max_abs_error.toExponential(3) : 'n/a';
-    const mseStr = d.mse != null ? d.mse.toExponential(3) : 'n/a';
+    const errStr = d.max_abs_error != null ? Number(d.max_abs_error).toExponential(3) : 'n/a';
+    const mseStr = d.mse != null ? Number(d.mse).toExponential(3) : 'n/a';
     html += `<div class="diff-result ${cls}">
       <div class="row"><span class="key">Numerical Diff</span><span class="val">${d.success ? '✓ PASS' : '✗ FAIL'}</span></div>
-      <div class="row"><span class="key">Max Abs Error</span><span class="val">${errStr}</span></div>
-      <div class="row"><span class="key">MSE</span><span class="val">${mseStr}</span></div>
-      <div class="row"><span class="key">Threshold</span><span class="val">${d.threshold}</span></div>
-      <div class="row"><span class="key">Baseline Source</span><span class="val">${d.baseline_source || 'analytical'}</span></div>
-      ${d.mismatched_keys && d.mismatched_keys.length > 0 ? `<div class="row"><span class="key">Mismatched Keys</span><span class="val" style="color:var(--red)">${d.mismatched_keys.join(', ')}</span></div>` : ''}
+      <div class="row"><span class="key">Max Abs Error</span><span class="val">${escapeHtml(errStr)}</span></div>
+      <div class="row"><span class="key">MSE</span><span class="val">${escapeHtml(mseStr)}</span></div>
+      <div class="row"><span class="key">Threshold</span><span class="val">${escapeHtml(d.threshold)}</span></div>
+      <div class="row"><span class="key">Baseline Source</span><span class="val">${escapeHtml(d.baseline_source || 'analytical')}</span></div>
+      ${d.mismatched_keys && d.mismatched_keys.length > 0 ? `<div class="row"><span class="key">Mismatched Keys</span><span class="val" style="color:var(--red)">${escapeHtml(d.mismatched_keys.join(', '))}</span></div>` : ''}
     </div>`;
   }
 
   // Cost panel
   const isFree = r.total_cost_usd === 0;
   html += `<div class="cost-panel">
-    <div><div class="key">Total Tokens</div><div class="val">${r.total_tokens.toLocaleString()}</div></div>
-    <div><div class="key">Cost</div><div class="val ${isFree?'free':''}">${isFree?'FREE':'$'+r.total_cost_usd.toFixed(4)}</div></div>
-    <div><div class="key">Latency</div><div class="val">${r.total_latency_ms < 1000 ? r.total_latency_ms+'ms' : (r.total_latency_ms/1000).toFixed(2)+'s'}</div></div>
+    <div><div class="key">Total Tokens</div><div class="val">${escapeHtml((r.total_tokens || 0).toLocaleString())}</div></div>
+    <div><div class="key">Cost</div><div class="val ${isFree?'free':''}">${isFree?'FREE':'$'+Number(r.total_cost_usd || 0).toFixed(4)}</div></div>
+    <div><div class="key">Latency</div><div class="val">${r.total_latency_ms < 1000 ? escapeHtml(r.total_latency_ms)+'ms' : (Number(r.total_latency_ms)/1000).toFixed(2)+'s'}</div></div>
   </div>`;
 
   // Error
@@ -759,8 +736,13 @@ function renderResult(r) {
 
 // ===== Helpers =====
 function escapeHtml(s) {
-  if (!s) return '';
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function highlightCode(code) {

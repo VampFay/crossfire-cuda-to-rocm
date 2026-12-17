@@ -8,8 +8,9 @@ Default: 60 requests per minute per IP, burst of 100.
 """
 from __future__ import annotations
 
+import os
 import time
-from collections import defaultdict
+from collections import OrderedDict
 
 from fastapi import Request, Response
 from loguru import logger
@@ -17,34 +18,77 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Token bucket rate limiter per client IP."""
+    """Token bucket rate limiter per client IP with bounded LRU/TTL storage."""
 
-    def __init__(self, app, requests_per_minute: int = 60, burst: int = 100):
+    def __init__(
+        self,
+        app,
+        requests_per_minute: int = 60,
+        burst: int = 100,
+        max_buckets: int = 10_000,
+        bucket_ttl_seconds: float = 3600.0,
+        trust_proxy_headers: bool | None = None,
+    ):
         super().__init__(app)
         self.requests_per_minute = requests_per_minute
         self.burst = burst
+        self.max_buckets = max_buckets
+        self.bucket_ttl_seconds = bucket_ttl_seconds
+        self.trust_proxy_headers = trust_proxy_headers
         # bucket[ip] = (tokens, last_refill_time)
-        self._buckets: dict[str, tuple[float, float]] = defaultdict(
-            lambda: (float(burst), time.time())
-        )
+        self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
+
+    def _should_trust_proxy_headers(self) -> bool:
+        if self.trust_proxy_headers is not None:
+            return self.trust_proxy_headers
+        return os.environ.get("TRUST_PROXY_HEADERS", "").strip().lower() == "true"
+
+    def _get_client_ip(self, request: Request) -> str:
+        if self._should_trust_proxy_headers():
+            forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            if forwarded:
+                return forwarded
+        return request.client.host if request.client else "unknown"
+
+    def _prune_buckets(self, now: float) -> None:
+        """Evict expired buckets first, then oldest LRU entries if over max_buckets."""
+        expired = [
+            ip
+            for ip, (_, last_refill) in self._buckets.items()
+            if (now - last_refill) >= self.bucket_ttl_seconds
+        ]
+        for ip in expired:
+            del self._buckets[ip]
+
+        while len(self._buckets) >= self.max_buckets:
+            self._buckets.popitem(last=False)
 
     async def dispatch(self, request: Request, call_next):
         # Skip rate limiting for health checks and static assets
         if request.url.path in ("/health", "/", "/docs", "/redoc", "/openapi.json"):
             return await call_next(request)
 
-        # Get client IP (check X-Forwarded-For for proxies)
-        client_ip = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        if not client_ip:
-            client_ip = request.client.host if request.client else "unknown"
-
-        # Refill tokens
+        client_ip = self._get_client_ip(request)
         now = time.time()
-        tokens, last_refill = self._buckets[client_ip]
-        elapsed = now - last_refill
-        tokens = min(self.burst, tokens + elapsed * (self.requests_per_minute / 60.0))
+
+        if client_ip in self._buckets:
+            tokens, last_refill = self._buckets[client_ip]
+            if (now - last_refill) >= self.bucket_ttl_seconds:
+                tokens = float(self.burst)
+            else:
+                elapsed = max(0.0, now - last_refill)
+                tokens = min(
+                    float(self.burst),
+                    tokens + elapsed * (self.requests_per_minute / 60.0),
+                )
+        else:
+            if len(self._buckets) >= self.max_buckets:
+                self._prune_buckets(now)
+            tokens = float(self.burst)
 
         if tokens < 1:
+            self._buckets[client_ip] = (tokens, now)
+            self._buckets.move_to_end(client_ip)
             logger.warning(f"Rate limit exceeded for IP {client_ip}")
             return Response(
                 content='{"detail": "Rate limit exceeded."}',
@@ -55,4 +99,5 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # Consume one token
         self._buckets[client_ip] = (tokens - 1, now)
+        self._buckets.move_to_end(client_ip)
         return await call_next(request)

@@ -6,12 +6,33 @@ Used by the /translate-repo endpoint to handle multi-file CUDA codebases.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shutil
+import signal
 import tempfile
 from pathlib import Path
 
 from loguru import logger
+
+_SAFE_GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _validate_github_segment(value: str, label: str) -> str:
+    """Validate GitHub owner or repo name strictly."""
+    if not value or not _SAFE_GITHUB_SEGMENT_RE.match(value) or ".." in value or value == ".":
+        raise ValueError(f"Invalid GitHub {label}: {value!r}")
+    return value
+
+
+def _validate_file_pattern(pattern: str) -> str:
+    """Reject empty, absolute, or path-traversing glob patterns."""
+    if not pattern or pattern.startswith(("/", "\\")):
+        raise ValueError(f"Invalid file pattern: {pattern!r}")
+    p = Path(pattern)
+    if p.is_absolute() or ".." in p.parts or ".." in pattern:
+        raise ValueError(f"Invalid file pattern (path traversal not allowed): {pattern!r}")
+    return pattern
 
 
 def parse_github_url(url: str) -> tuple[str, str]:
@@ -20,15 +41,23 @@ def parse_github_url(url: str) -> tuple[str, str]:
     Returns (owner, repo) tuple.
     Raises ValueError if URL is invalid.
     """
-    pattern = r"github\.com/([^/]+)/([^/]+?)(?:\.git)?(?:/|$)"
-    match = re.search(pattern, url)
+    pattern = r"^(?:https?://)?(?:www\.)?github\.com/([^/]+)/([^/]+?)(?:\.git)?(?:/.*)?$"
+    match = re.match(pattern, url.strip())
     if match:
-        return match.groups()
+        owner, repo = match.groups()
+        return (
+            _validate_github_segment(owner, "owner"),
+            _validate_github_segment(repo, "repo"),
+        )
 
-    if "/" in url and not url.startswith("http"):
-        parts = url.split("/")
+    stripped = url.strip()
+    if "/" in stripped and not stripped.startswith(("http://", "https://")):
+        parts = stripped.split("/")
         if len(parts) == 2:
-            return parts[0], parts[1]
+            return (
+                _validate_github_segment(parts[0], "owner"),
+                _validate_github_segment(parts[1], "repo"),
+            )
 
     raise ValueError(f"Invalid GitHub URL: {url}")
 
@@ -40,6 +69,10 @@ async def clone_repo(
     depth: int = 1,
 ) -> Path:
     """Clone a GitHub repo (shallow clone)."""
+    owner = _validate_github_segment(owner, "owner")
+    repo = _validate_github_segment(repo, "repo")
+
+    created_temp = target_dir is None
     if target_dir is None:
         target_dir = Path(tempfile.mkdtemp(prefix="crossfire_repo_"))
     else:
@@ -51,21 +84,45 @@ async def clone_repo(
 
     logger.info(f"Cloning {owner}/{repo} to {clone_path}")
 
-    cmd = ["git", "clone", "--depth", str(depth), clone_url, str(clone_path)]
+    cmd = [
+        "git",
+        "clone",
+        "-c",
+        "core.symlinks=false",
+        "--depth",
+        str(depth),
+        "--",
+        clone_url,
+        str(clone_path),
+    ]
 
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
 
-    _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+        try:
+            _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+        except TimeoutError as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+            raise RuntimeError("Git clone timed out") from exc
 
-    if proc.returncode != 0:
-        error_msg = stderr.decode(errors="replace")
-        raise RuntimeError(f"Git clone failed: {error_msg}")
+        if proc.returncode != 0:
+            error_msg = stderr.decode(errors="replace")
+            raise RuntimeError(f"Git clone failed: {error_msg}")
 
-    return clone_path
+        return clone_path
+    except BaseException:
+        if created_temp:
+            cleanup_repo(target_dir)
+        raise
 
 
 def find_cuda_files(
@@ -74,14 +131,31 @@ def find_cuda_files(
     exclude_dirs: set | None = None,
 ) -> list[Path]:
     """Find all CUDA files in a repo."""
+    _validate_file_pattern(pattern)
+
     if exclude_dirs is None:
         exclude_dirs = {".git", "node_modules", "build", "dist", ".cache"}
 
     repo_path = Path(repo_path)
+    repo_root = repo_path.resolve()
     files = []
 
     for f in repo_path.glob(pattern):
-        if any(part in exclude_dirs for part in f.parts):
+        if f.is_symlink():
+            continue
+        try:
+            resolved = f.resolve()
+        except OSError:
+            continue
+        if not resolved.is_relative_to(repo_root):
+            continue
+        try:
+            rel_parts = f.relative_to(repo_path).parts
+        except ValueError:
+            rel_parts = f.parts
+        if any(part in exclude_dirs for part in rel_parts):
+            continue
+        if not f.is_file():
             continue
         if f.stat().st_size > 100_000:
             continue
@@ -100,27 +174,33 @@ async def fetch_repo_contents(
     file_pattern: str = "**/*.cu",
 ) -> dict:
     """Clone repo, find CUDA files, return metadata + sources."""
+    _validate_file_pattern(file_pattern)
     owner, repo = parse_github_url(repo_url)
     clone_path = await clone_repo(owner, repo)
-    cuda_files = find_cuda_files(clone_path, file_pattern)
+    try:
+        cuda_files = find_cuda_files(clone_path, file_pattern)
 
-    files_data = []
-    for f in cuda_files:
-        try:
-            source = f.read_text(errors="replace")
-            files_data.append({
-                "path": str(f.relative_to(clone_path)),
-                "filename": f.name,
-                "size_bytes": f.stat().st_size,
-                "source": source,
-            })
-        except OSError as e:
-            logger.warning(f"Failed to read {f}: {e}")
+        files_data = []
+        for f in cuda_files:
+            try:
+                source = f.read_text(errors="replace")
+                files_data.append({
+                    "path": str(f.relative_to(clone_path)),
+                    "filename": f.name,
+                    "size_bytes": f.stat().st_size,
+                    "source": source,
+                })
+            except OSError as e:
+                logger.warning(f"Failed to read {f}: {e}")
 
-    return {
-        "owner": owner,
-        "repo": repo,
-        "clone_path": str(clone_path),
-        "file_count": len(files_data),
-        "files": files_data,
-    }
+        return {
+            "owner": owner,
+            "repo": repo,
+            "clone_path": str(clone_path),
+            "file_count": len(files_data),
+            "files": files_data,
+        }
+    except BaseException:
+        parent = clone_path.parent
+        cleanup_repo(parent if parent.name.startswith("crossfire_repo_") else clone_path)
+        raise

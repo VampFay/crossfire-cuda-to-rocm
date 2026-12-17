@@ -56,16 +56,30 @@ CREATE INDEX IF NOT EXISTS idx_created ON translation_memory(created_at);
 # Normalization (so trivial whitespace changes don't bust the cache)
 # ============================================================
 
+_COMMENT_OR_LITERAL_RE = re.compile(
+    r'R"([^()\s\\]{0,16})\(.*?\)\1"'  # C++ raw string literal
+    r'|"(?:\\.|[^"\\])*"'             # double-quoted string literal
+    r"|'(?:\\.|[^'\\])*'"             # single-quoted char literal
+    r"|//[^\n]*"                      # single-line comment
+    r"|/\*.*?\*/",                    # multi-line comment
+    re.DOTALL,
+)
+
+
+def _strip_comments_preserve_literals(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if token.startswith(("//", "/*")):
+        return ""
+    return token
+
+
 def _normalize_source(source: str) -> str:
     """Normalize CUDA source for hashing.
 
-    Strips comments, trailing whitespace, and collapses blank lines.
-    This means minor formatting changes don't bust the cache.
+    Strips comments outside string/char literals, trailing whitespace,
+    and collapses blank lines.
     """
-    # Remove single-line comments
-    source = re.sub(r"//[^\n]*", "", source)
-    # Remove multi-line comments
-    source = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+    source = _COMMENT_OR_LITERAL_RE.sub(_strip_comments_preserve_literals, source)
     # Strip trailing whitespace per line
     lines = [line.rstrip() for line in source.splitlines()]
     # Collapse multiple blank lines
@@ -245,10 +259,10 @@ class TranslationMemory:
         conn = self._get_conn()
         row = conn.execute(
             "SELECT COUNT(*) as count, "
-            "SUM(hit_count) as total_hits, "
+            "COALESCE(SUM(hit_count), 0) as total_hits, "
             "AVG(latency_ms) as avg_latency, "
-            "SUM(tokens_used) as total_tokens, "
-            "SUM(cost_usd) as total_cost "
+            "COALESCE(SUM(tokens_used * hit_count), 0) as total_tokens, "
+            "COALESCE(SUM(cost_usd * hit_count), 0.0) as total_cost "
             "FROM translation_memory"
         ).fetchone()
 

@@ -10,40 +10,44 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import urllib.parse
 from collections.abc import AsyncGenerator
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from loguru import logger
 
+from app.schemas import TranslateRequest
+
 router = APIRouter()
 
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_\-\.]+$")
+MAX_STREAM_QUERY_SOURCE_LEN = 32_768
+MAX_STREAM_SOURCE_LEN = 200_000
 
-@router.get("/stream/translate")
-async def stream_translate(
-    source: str = Query(..., description="URL-encoded CUDA source code"),
-    filename: str = Query("input.cu", description="Original filename"),
-    force_remote: bool = Query(False, description="Force remote model"),
-):
-    """Stream translation tokens via Server-Sent Events.
 
-    The frontend connects with:
-        const es = new EventSource('/api/stream/translate?source=...')
+def _validate_filename(filename: str) -> str:
+    if (
+        not filename
+        or len(filename) > 255
+        or not _SAFE_FILENAME_RE.match(filename)
+        or ".." in filename
+        or "/" in filename
+        or "\\" in filename
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="filename must contain only letters, digits, underscores, hyphens, and dots",
+        )
+    return filename
 
-    Events:
-        event: token
-        data: {"content": "#include"}
 
-        event: done
-        data: {"content": "full translated code", "tokens": 1234}
-
-        event: error
-        data: {"message": "..."}
-    """
-    # URL-decode the source
-    cuda_source = urllib.parse.unquote(source)
-
+def _build_stream_response(
+    cuda_source: str,
+    filename: str,
+    force_remote: bool,
+) -> StreamingResponse:
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
             from app.agents.routing import ModelRouter
@@ -91,7 +95,6 @@ async def stream_translate(
                     token_count += 1
                     yield _format_sse("token", {"content": token, "count": token_count})
 
-                    # Small delay for UI smoothness (optional)
                     if token_count % 10 == 0:
                         await asyncio.sleep(0.01)
                 response_tokens = token_count
@@ -102,7 +105,6 @@ async def stream_translate(
                 response_tokens = response.tokens_used
                 response_stub_mode = response.used_stub
                 token_count = 1
-                # Yield in chunks for UI effect
                 chunk_size = max(1, len(full_translation) // 50)
                 for i in range(0, len(full_translation), chunk_size):
                     chunk = full_translation[i:i + chunk_size]
@@ -118,7 +120,7 @@ async def stream_translate(
 
         except Exception as e:  # noqa: BLE001
             logger.exception(f"Streaming translation failed: {e}")
-            yield _format_sse("error", {"message": str(e)})
+            yield _format_sse("error", {"message": "Streaming translation failed"})
 
     return StreamingResponse(
         event_generator(),
@@ -129,6 +131,36 @@ async def stream_translate(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get("/stream/translate")
+async def stream_translate(
+    source: str = Query(
+        ...,
+        min_length=1,
+        max_length=MAX_STREAM_QUERY_SOURCE_LEN,
+        description="URL-encoded CUDA source code",
+    ),
+    filename: str = Query("input.cu", max_length=255, description="Original filename"),
+    force_remote: bool = Query(False, description="Force remote model"),
+):
+    """Stream translation tokens via Server-Sent Events (GET for short inputs)."""
+    _validate_filename(filename)
+    cuda_source = urllib.parse.unquote(source)
+    if not cuda_source or len(cuda_source) > MAX_STREAM_QUERY_SOURCE_LEN:
+        raise HTTPException(
+            status_code=422,
+            detail=f"source must be between 1 and {MAX_STREAM_QUERY_SOURCE_LEN} characters; use POST /api/stream/translate for larger inputs",
+        )
+    return _build_stream_response(cuda_source, filename, force_remote)
+
+
+@router.post("/stream/translate")
+async def stream_translate_post(request: TranslateRequest):
+    """Stream translation tokens via Server-Sent Events (POST for full-size inputs)."""
+    if len(request.cuda_source) > MAX_STREAM_SOURCE_LEN:
+        raise HTTPException(status_code=422, detail="cuda_source exceeds maximum length")
+    return _build_stream_response(request.cuda_source, request.filename, request.force_remote)
 
 
 def _format_sse(event: str, data: dict) -> str:

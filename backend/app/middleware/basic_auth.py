@@ -9,12 +9,60 @@ Disable by leaving both env vars empty (default — open demo).
 from __future__ import annotations
 
 import base64
+import binascii
 import os
+import re
 import secrets
 
 from fastapi import Request, Response
 from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
+
+_CONTROL_CHARS_RE = re.compile(r"[\r\n\x00-\x1f\x7f]+")
+
+
+def sanitize_log_value(value: str, max_len: int = 128) -> str:
+    """Strip CR/LF and other control characters before logging user-controlled values."""
+    return _CONTROL_CHARS_RE.sub("_", value)[:max_len]
+
+
+def is_basic_auth_enabled() -> bool:
+    """Return True when both DEMO_BASIC_AUTH_USER and DEMO_BASIC_AUTH_PASS are set."""
+    return bool(
+        os.environ.get("DEMO_BASIC_AUTH_USER", "")
+        and os.environ.get("DEMO_BASIC_AUTH_PASS", "")
+    )
+
+
+def verify_basic_auth_header(auth_header: str | None) -> bool:
+    """Verify an HTTP Authorization Basic header against configured env credentials.
+
+    Returns True when auth is disabled or credentials match.
+    """
+    expected_user = os.environ.get("DEMO_BASIC_AUTH_USER", "")
+    expected_pass = os.environ.get("DEMO_BASIC_AUTH_PASS", "")
+    if not (expected_user and expected_pass):
+        return True
+
+    if not auth_header or not auth_header.startswith("Basic "):
+        return False
+
+    try:
+        encoded = auth_header[6:]
+        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+        username, password = decoded.split(":", 1)
+    except (ValueError, UnicodeDecodeError, binascii.Error) as e:
+        logger.warning(f"Auth header parse error: {sanitize_log_value(str(e))}")
+        return False
+
+    user_ok = secrets.compare_digest(username, expected_user)
+    pass_ok = secrets.compare_digest(password, expected_pass)
+
+    if not (user_ok and pass_ok):
+        logger.warning(f"Auth failed for username: {sanitize_log_value(username)}")
+        return False
+
+    return True
 
 
 class BasicAuthMiddleware(BaseHTTPMiddleware):
@@ -33,40 +81,18 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
         self.password = os.environ.get("DEMO_BASIC_AUTH_PASS", "")
         self.enabled = bool(self.username and self.password)
         if self.enabled:
-            logger.info(f"Basic auth enabled (user: {self.username})")
+            logger.info(f"Basic auth enabled (user: {sanitize_log_value(self.username)})")
         else:
             logger.info("Basic auth disabled (open demo)")
 
     async def dispatch(self, request: Request, call_next):
-        # Skip if auth disabled
-        if not self.enabled:
+        if not is_basic_auth_enabled():
             return await call_next(request)
 
-        # Skip public paths
         if request.url.path in self.PUBLIC_PATHS:
             return await call_next(request)
 
-        # Check Authorization header
-        auth_header = request.headers.get("Authorization")
-        if not auth_header or not auth_header.startswith("Basic "):
-            return self._unauthorized_response()
-
-        try:
-            # Decode credentials
-            encoded = auth_header[6:]  # strip "Basic "
-            decoded = base64.b64decode(encoded).decode("utf-8")
-            username, password = decoded.split(":", 1)
-
-            # Constant-time comparison to prevent timing attacks
-            user_ok = secrets.compare_digest(username, self.username)
-            pass_ok = secrets.compare_digest(password, self.password)
-
-            if not (user_ok and pass_ok):
-                logger.warning(f"Auth failed for username: {username}")
-                return self._unauthorized_response()
-
-        except (ValueError, UnicodeDecodeError) as e:
-            logger.warning(f"Auth header parse error: {e}")
+        if not verify_basic_auth_header(request.headers.get("Authorization")):
             return self._unauthorized_response()
 
         return await call_next(request)
