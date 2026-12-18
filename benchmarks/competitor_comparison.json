@@ -1,0 +1,1475 @@
+{
+  "generated_at": "2026-12-18T16:01:08.184371+00:00",
+  "corpus_size": 48,
+  "positive_cases": 33,
+  "negative_control_cases": 15,
+  "tools": {
+    "crossfire": {
+      "version": "1.0.0rc1",
+      "scan_time_seconds": 0.0887
+    },
+    "rocm_check": {
+      "version": "rocm-check 0.2.1",
+      "scan_time_seconds": 9.3366
+    }
+  },
+  "overall": {
+    "crossfire_case_target": {
+      "positive_detected": 33,
+      "positive_recall": 1.0,
+      "negative_fp": 0,
+      "negative_fpr": 0.0
+    },
+    "crossfire_cdna": {
+      "positive_detected": 33,
+      "positive_recall": 1.0,
+      "cdna_negative_controls_count": 13,
+      "cdna_negative_fp": 0,
+      "cdna_negative_fpr": 0.0
+    },
+    "rocm_check": {
+      "positive_any_finding": 32,
+      "positive_any_rate": 0.9697,
+      "positive_substantive_finding": 1,
+      "positive_substantive_rate": 0.0303,
+      "positive_hazard_specific": 1,
+      "positive_hazard_specific_rate": 0.0303,
+      "negative_any_fp": 14,
+      "negative_any_fpr": 0.9333,
+      "negative_substantive_fp": 1,
+      "negative_substantive_fpr": 0.0667
+    }
+  },
+  "buckets": [
+    {
+      "bucket": "wave64_rules",
+      "label": "Wave64 hazards (CF-W64-001..007)",
+      "cases": 15,
+      "crossfire_cdna_detected": 15,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 15,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "cdna_textures",
+      "label": "CDNA unsupported textures (CF-CDNA-001)",
+      "cases": 2,
+      "crossfire_cdna_detected": 2,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 2,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "fp8_precision",
+      "label": "FP8 FN vs FNUZ format mismatch (CF-FP8-001)",
+      "cases": 2,
+      "crossfire_cdna_detected": 2,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 2,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "tma_cp_async",
+      "label": "Hopper TMA / cp.async (CF-ARCH-001)",
+      "cases": 2,
+      "crossfire_cdna_detected": 2,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 2,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "inline_ptx",
+      "label": "Inline PTX assembly (CF-PTX-001)",
+      "cases": 3,
+      "crossfire_cdna_detected": 3,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 3,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "tensor_wmma",
+      "label": "CUDA WMMA / mma.sync (CF-WMMA-001)",
+      "cases": 2,
+      "crossfire_cdna_detected": 2,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 2,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "rocm_deprecated",
+      "label": "Deprecated ROCm 7.x macro (CF-ROCM-001)",
+      "cases": 2,
+      "crossfire_cdna_detected": 2,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 2,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "launch_bounds",
+      "label": "__launch_bounds__ 2nd arg semantics (CF-ATTR-001)",
+      "cases": 2,
+      "crossfire_cdna_detected": 2,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 2,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "coop_groups",
+      "label": "Sub-warp tiled_partition<32|16> (CF-CG-001)",
+      "cases": 2,
+      "crossfire_cdna_detected": 2,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 2,
+      "rocm_check_substantive_detected": 0,
+      "rocm_check_hazard_specific_detected": 0,
+      "rocm_check_hazard_specific_rate": 0.0
+    },
+    {
+      "bucket": "libs_and_nvcc",
+      "label": "CUDA libraries & nvcc flags (CF-LIB-001)",
+      "cases": 2,
+      "crossfire_cdna_detected": 2,
+      "crossfire_cdna_rate": 1.0,
+      "rocm_check_any_detected": 1,
+      "rocm_check_substantive_detected": 1,
+      "rocm_check_hazard_specific_detected": 1,
+      "rocm_check_hazard_specific_rate": 0.5
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "w64_001_define_macro_cdna",
+      "category": "positive",
+      "filename": "reduce.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-001"
+        ],
+        "cdna_rules": [
+          "CF-W64-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_001_lane_bitmask_mod_shift",
+      "category": "positive",
+      "filename": "warp_math.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-001"
+        ],
+        "cdna_rules": [
+          "CF-W64-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_001_shared_warp_buffer_and_div32",
+      "category": "positive",
+      "filename": "shared_warp.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-001"
+        ],
+        "cdna_rules": [
+          "CF-W64-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_002_shfl_down_0xffffffff",
+      "category": "positive",
+      "filename": "shfl.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-002"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-002"
+        ],
+        "cdna_rules": [
+          "CF-W64-002"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_002_tilde_0u_and_uint_max",
+      "category": "positive",
+      "filename": "masks.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-002"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-002"
+        ],
+        "cdna_rules": [
+          "CF-W64-002"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_003_uint32_ballot_sync",
+      "category": "positive",
+      "filename": "ballot32.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-003"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-003"
+        ],
+        "cdna_rules": [
+          "CF-W64-003"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_003_unsigned_unmasked_ballot_and_activemask",
+      "category": "positive",
+      "filename": "ballot_unmasked.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-003"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-003"
+        ],
+        "cdna_rules": [
+          "CF-W64-003"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_004_for_offset_16_halving",
+      "category": "positive",
+      "filename": "reduce16.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-004"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-004"
+        ],
+        "cdna_rules": [
+          "CF-W64-004"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_004_unrolled_shfl_xor_16",
+      "category": "positive",
+      "filename": "unrolled16.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-004"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-004"
+        ],
+        "cdna_rules": [
+          "CF-W64-004"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_005_popc_on_unmasked_ballot",
+      "category": "positive",
+      "filename": "popc_ballot.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-005"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-005"
+        ],
+        "cdna_rules": [
+          "CF-W64-005"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_005_ffs_clz_brev_on_ballot_var",
+      "category": "positive",
+      "filename": "ffs_ballot.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-005"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-005"
+        ],
+        "cdna_rules": [
+          "CF-W64-005"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_006_1u_shl_lane",
+      "category": "positive",
+      "filename": "lane_shift.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-006"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-006"
+        ],
+        "cdna_rules": [
+          "CF-W64-006"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_006_explicit_uint32_cast_shift",
+      "category": "positive",
+      "filename": "lane_shift_cast.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-006"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-006"
+        ],
+        "cdna_rules": [
+          "CF-W64-006"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_007_partial_syncwarp_cdna",
+      "category": "positive",
+      "filename": "syncwarp.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-W64-007"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-007"
+        ],
+        "cdna_rules": [
+          "CF-W64-007"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "w64_007_partial_syncwarp_rdna",
+      "category": "positive",
+      "filename": "syncwarp_rdna.cu",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-W64-007"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-W64-007"
+        ],
+        "cdna_rules": [
+          "CF-W64-007"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "cdna_001_tex2d_cdna",
+      "category": "positive",
+      "filename": "tex2d.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-CDNA-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-CDNA-001"
+        ],
+        "cdna_rules": [
+          "CF-CDNA-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "cdna_001_surf2d_and_tex1dfetch_cdna",
+      "category": "positive",
+      "filename": "surf2d.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-CDNA-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-CDNA-001"
+        ],
+        "cdna_rules": [
+          "CF-CDNA-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "arch_001_memcpy_async_and_tensor_map",
+      "category": "positive",
+      "filename": "hopper_tma.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-ARCH-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-ARCH-001"
+        ],
+        "cdna_rules": [
+          "CF-ARCH-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "arch_001_cutensor_encode_host",
+      "category": "positive",
+      "filename": "tma_host.cu",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-ARCH-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-ARCH-001"
+        ],
+        "cdna_rules": [
+          "CF-ARCH-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "fp8_001_cuda_fp8_header_and_types",
+      "category": "positive",
+      "filename": "fp8.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-FP8-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-FP8-001"
+        ],
+        "cdna_rules": [
+          "CF-FP8-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "fp8_001_nv_cvt_float_to_fp8",
+      "category": "positive",
+      "filename": "fp8_cvt.cu",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-FP8-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-FP8-001"
+        ],
+        "cdna_rules": [
+          "CF-FP8-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "rocm_001_wavefront_size_macro",
+      "category": "positive",
+      "filename": "rocm_macro.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-ROCM-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-ROCM-001"
+        ],
+        "cdna_rules": [
+          "CF-ROCM-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "rocm_001_wavefront_size_rdna",
+      "category": "positive",
+      "filename": "rocm_macro_rdna.cu",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-ROCM-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-ROCM-001"
+        ],
+        "cdna_rules": [
+          "CF-ROCM-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "attr_001_two_arg_launch_bounds_cdna",
+      "category": "positive",
+      "filename": "launch_bounds.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-ATTR-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-ATTR-001"
+        ],
+        "cdna_rules": [
+          "CF-ATTR-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "attr_001_two_arg_launch_bounds_rdna",
+      "category": "positive",
+      "filename": "launch_bounds_rdna.cu",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-ATTR-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-ATTR-001"
+        ],
+        "cdna_rules": [
+          "CF-ATTR-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "ptx_001_mov_laneid_cdna",
+      "category": "positive",
+      "filename": "ptx_asm.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-PTX-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-PTX-001"
+        ],
+        "cdna_rules": [
+          "CF-PTX-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "ptx_001_bar_sync_rdna",
+      "category": "positive",
+      "filename": "ptx_bar.cu",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-PTX-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-PTX-001"
+        ],
+        "cdna_rules": [
+          "CF-PTX-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "wmma_001_header_and_namespace",
+      "category": "positive",
+      "filename": "wmma.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-WMMA-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-WMMA-001"
+        ],
+        "cdna_rules": [
+          "CF-WMMA-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "wmma_001_mma_sync_ptx",
+      "category": "positive",
+      "filename": "mma_ptx.cu",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-WMMA-001",
+        "CF-PTX-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-PTX-001",
+          "CF-WMMA-001"
+        ],
+        "cdna_rules": [
+          "CF-PTX-001",
+          "CF-WMMA-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "cg_001_tiled_partition_32_and_16",
+      "category": "positive",
+      "filename": "cg.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-CG-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-CG-001"
+        ],
+        "cdna_rules": [
+          "CF-CG-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "cg_001_tiled_partition_8_rdna",
+      "category": "positive",
+      "filename": "cg_rdna.cu",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-CG-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-CG-001"
+        ],
+        "cdna_rules": [
+          "CF-CG-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "lib_001_cudnn_cublaslt_nccl",
+      "category": "positive",
+      "filename": "libs.cu",
+      "target": "cdna",
+      "expected_rules": [
+        "CF-LIB-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-LIB-001"
+        ],
+        "cdna_rules": [
+          "CF-LIB-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-include",
+          "cuda-source-file",
+          "nccl-reference"
+        ],
+        "substantive_rules": [
+          "cuda-include",
+          "nccl-reference"
+        ],
+        "finding_count": 5,
+        "any_hit": true,
+        "substantive_hit": true,
+        "hazard_specific_hit": true
+      }
+    },
+    {
+      "case_id": "lib_001_cmake_nvcc_flags",
+      "category": "positive",
+      "filename": "CMakeLists.txt",
+      "target": "rdna",
+      "expected_rules": [
+        "CF-LIB-001"
+      ],
+      "crossfire": {
+        "target_rules": [
+          "CF-LIB-001"
+        ],
+        "cdna_rules": [
+          "CF-LIB-001"
+        ],
+        "hit": true,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [],
+        "substantive_rules": [],
+        "finding_count": 0,
+        "any_hit": false,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_valid_wave32_under_rdna_target",
+      "category": "negative_control",
+      "filename": "rdna_wave32_ok.cu",
+      "target": "rdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [
+          "CF-W64-001",
+          "CF-W64-002",
+          "CF-W64-003",
+          "CF-W64-004",
+          "CF-W64-005",
+          "CF-W64-006"
+        ],
+        "hit": false,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_texture_under_rdna_target",
+      "category": "negative_control",
+      "filename": "rdna_tex_ok.cu",
+      "target": "rdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [
+          "CF-CDNA-001"
+        ],
+        "hit": false,
+        "cdna_hit": true
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_dual_platform_hip_platform_amd_guard",
+      "category": "negative_control",
+      "filename": "dual_hip.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_dual_platform_ggml_use_hip_guard",
+      "category": "negative_control",
+      "filename": "dual_ggml_hip.cuh",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_host_bitmath_32",
+      "category": "negative_control",
+      "filename": "host_math.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_device_non_warp_bitmath",
+      "category": "negative_control",
+      "filename": "dev_quant_bits.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_warp_size_runtime_guarded_ternary",
+      "category": "negative_control",
+      "filename": "subwarp_ternary.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_64bit_masks_and_warpSize_reduce",
+      "category": "negative_control",
+      "filename": "wave64_safe_masks.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_64bit_popcll_ballot_and_1ull_shift",
+      "category": "negative_control",
+      "filename": "wave64_safe_ballot.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_amdgpu_inline_asm_v_dot2",
+      "category": "negative_control",
+      "filename": "amd_isa.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_custom_mask_typedef_shift",
+      "category": "negative_control",
+      "filename": "custom_mask_t.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_comments_and_strings_ignored",
+      "category": "negative_control",
+      "filename": "comments_strings.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-include",
+          "cuda-source-file"
+        ],
+        "substantive_rules": [
+          "cuda-include"
+        ],
+        "finding_count": 2,
+        "any_hit": true,
+        "substantive_hit": true,
+        "hazard_specific_hit": true
+      }
+    },
+    {
+      "case_id": "neg_portable_hip_apis_and_syncwarp",
+      "category": "negative_control",
+      "filename": "portable_hip.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_inline_crossfire_ignore",
+      "category": "negative_control",
+      "filename": "inline_ignore.cu",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [
+          "cuda-source-file"
+        ],
+        "substantive_rules": [],
+        "finding_count": 1,
+        "any_hit": true,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    },
+    {
+      "case_id": "neg_cmake_commented_nvcc_flags",
+      "category": "negative_control",
+      "filename": "CMakeLists.txt",
+      "target": "cdna",
+      "expected_rules": [],
+      "crossfire": {
+        "target_rules": [],
+        "cdna_rules": [],
+        "hit": false,
+        "cdna_hit": false
+      },
+      "rocm_check": {
+        "all_rules": [],
+        "substantive_rules": [],
+        "finding_count": 0,
+        "any_hit": false,
+        "substantive_hit": false,
+        "hazard_specific_hit": false
+      }
+    }
+  ]
+}

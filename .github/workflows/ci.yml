@@ -68,3 +68,34 @@ jobs:
           /tmp/sdist-test-venv/bin/crossfire --version
           /tmp/sdist-test-venv/bin/crossfire audit "${GITHUB_WORKSPACE}/samples/cuda/" --format sarif --fail-on none > /tmp/crossfire-sdist.sarif
           python -c "import json; d = json.load(open('/tmp/crossfire-sdist.sarif')); assert d['version'] == '2.1.0' and len(d['runs'][0]['results']) >= 4"
+
+  dogfood-action:
+    name: Dogfood Audit GitHub Action
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Crossfire audit composite action
+        uses: ./.github/actions/audit
+        with:
+          path: samples/cuda
+          target: cdna
+          fail-on: none
+          sarif-file: crossfire-dogfood.sarif
+      - name: Verify dogfood SARIF output
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          sarif_path = Path("crossfire-dogfood.sarif")
+          assert sarif_path.is_file(), "Expected crossfire-dogfood.sarif to exist"
+          data = json.loads(sarif_path.read_text(encoding="utf-8"))
+          assert data.get("version") == "2.1.0"
+          runs = data.get("runs") or []
+          assert len(runs) >= 1
+          results = runs[0].get("results") or []
+          assert len(results) >= 4
+          rule_ids = {r.get("ruleId") for r in results}
+          assert "CF-W64-001" in rule_ids
+          PY
