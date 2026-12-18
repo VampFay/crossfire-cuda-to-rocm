@@ -1,0 +1,2034 @@
+{
+  "generated_at": "2026-12-18T14:17:22.352910+00:00",
+  "repo_count": 10,
+  "totals": {
+    "files_scanned": 1785,
+    "total_loc": 520544,
+    "cdna_scan_time_seconds": 34.167,
+    "rdna_scan_time_seconds": 33.234,
+    "cdna_total_findings": 1391,
+    "rdna_total_findings": 826,
+    "cdna_by_rule": {
+      "CF-PTX-001": 466,
+      "CF-W64-001": 352,
+      "CF-ATTR-001": 118,
+      "CF-W64-002": 114,
+      "CF-ARCH-001": 104,
+      "CF-WMMA-001": 68,
+      "CF-W64-004": 43,
+      "CF-FP8-001": 34,
+      "CF-LIB-001": 32,
+      "CF-W64-005": 25,
+      "CF-W64-003": 22,
+      "CF-W64-006": 9,
+      "CF-W64-007": 2,
+      "CF-ROCM-001": 1,
+      "CF-CG-001": 1
+    },
+    "rdna_by_rule": {
+      "CF-PTX-001": 466,
+      "CF-ATTR-001": 118,
+      "CF-ARCH-001": 104,
+      "CF-WMMA-001": 68,
+      "CF-FP8-001": 34,
+      "CF-LIB-001": 32,
+      "CF-W64-007": 2,
+      "CF-ROCM-001": 1,
+      "CF-CG-001": 1
+    }
+  },
+  "repositories": [
+    {
+      "slug": "llama-cpp",
+      "repo": "ggml-org/llama.cpp",
+      "repo_url": "https://github.com/ggml-org/llama.cpp",
+      "commit_sha": "630552ef9d2c990b88a8fd75d34595082f6970ea",
+      "directory_scanned": "ggml/src/ggml-cuda",
+      "files_scanned": 346,
+      "total_loc": 62066,
+      "cdna": {
+        "scan_time_seconds": 4.738,
+        "total_findings": 130,
+        "by_rule": {
+          "CF-PTX-001": 42,
+          "CF-ATTR-001": 28,
+          "CF-WMMA-001": 26,
+          "CF-W64-001": 13,
+          "CF-LIB-001": 11,
+          "CF-ARCH-001": 7,
+          "CF-FP8-001": 3
+        },
+        "by_severity": {
+          "error": 88,
+          "warning": 38,
+          "info": 4
+        },
+        "samples": [
+          {
+            "file": "CMakeLists.txt",
+            "line": 185,
+            "column": 13,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "if (NCCL_FOUND)"
+          },
+          {
+            "file": "common-float.cuh",
+            "line": 118,
+            "column": 11,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "const __nv_fp8_e4m3 xf(x);"
+          },
+          {
+            "file": "common.cuh",
+            "line": 39,
+            "column": 1,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "#define WARP_SIZE 32"
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 29,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 29,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
+          },
+          {
+            "file": "fattn-common.cuh",
+            "line": 547,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
+          },
+          {
+            "file": "mma.cuh",
+            "line": 1082,
+            "column": 13,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "asm(\"mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\""
+          },
+          {
+            "file": "CMakeLists.txt",
+            "line": 195,
+            "column": 20,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "set(CUDA_FLAGS -use_fast_math -extended-lambda)"
+          },
+          {
+            "file": "common-context.cuh",
+            "line": 35,
+            "column": 9,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "#define NCCL_CHECK(err) CUDA_CHECK_GEN(err, ncclSuccess, ncclGetErrorString)"
+          },
+          {
+            "file": "common-context.cuh",
+            "line": 258,
+            "column": 84,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "CUBLAS_CHECK(cublasSetMathMode(cublas_handles[device][curr_stream_no], CUBLAS_TF32_TENSOR_OP_MATH));"
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 32,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 32,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 35,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 35,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 40,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+          }
+        ]
+      },
+      "rdna": {
+        "scan_time_seconds": 4.691,
+        "total_findings": 117,
+        "by_rule": {
+          "CF-PTX-001": 42,
+          "CF-ATTR-001": 28,
+          "CF-WMMA-001": 26,
+          "CF-LIB-001": 11,
+          "CF-ARCH-001": 7,
+          "CF-FP8-001": 3
+        },
+        "by_severity": {
+          "error": 75,
+          "warning": 38,
+          "info": 4
+        },
+        "samples": [
+          {
+            "file": "CMakeLists.txt",
+            "line": 185,
+            "column": 13,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "if (NCCL_FOUND)"
+          },
+          {
+            "file": "common-float.cuh",
+            "line": 118,
+            "column": 11,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "const __nv_fp8_e4m3 xf(x);"
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 29,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 29,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
+          },
+          {
+            "file": "fattn-common.cuh",
+            "line": 547,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
+          },
+          {
+            "file": "mma.cuh",
+            "line": 1082,
+            "column": 13,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "asm(\"mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\""
+          },
+          {
+            "file": "CMakeLists.txt",
+            "line": 195,
+            "column": 20,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "set(CUDA_FLAGS -use_fast_math -extended-lambda)"
+          },
+          {
+            "file": "common-context.cuh",
+            "line": 35,
+            "column": 9,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "#define NCCL_CHECK(err) CUDA_CHECK_GEN(err, ncclSuccess, ncclGetErrorString)"
+          },
+          {
+            "file": "common-context.cuh",
+            "line": 258,
+            "column": 84,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "CUBLAS_CHECK(cublasSetMathMode(cublas_handles[device][curr_stream_no], CUBLAS_TF32_TENSOR_OP_MATH));"
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 32,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 32,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 35,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 35,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 40,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 40,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+          }
+        ]
+      }
+    },
+    {
+      "slug": "flash-attention",
+      "repo": "Dao-AILab/flash-attention",
+      "repo_url": "https://github.com/Dao-AILab/flash-attention",
+      "commit_sha": "0d0376354223f4be5ce48fb373f44753164431f9",
+      "directory_scanned": "csrc/flash_attn",
+      "files_scanned": 116,
+      "total_loc": 8048,
+      "cdna": {
+        "scan_time_seconds": 0.652,
+        "total_findings": 25,
+        "by_rule": {
+          "CF-W64-001": 20,
+          "CF-PTX-001": 4,
+          "CF-ARCH-001": 1
+        },
+        "by_severity": {
+          "error": 25
+        },
+        "samples": [
+          {
+            "file": "src/alibi.h",
+            "line": 37,
+            "column": 43,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "const int lane_id = threadIdx.x % 32;"
+          },
+          {
+            "file": "src/dropout.h",
+            "line": 70,
+            "column": 29,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"set.le.u32.f16x2 %0, %1, %2;\\n\" : \"=r\"(mask) : \"r\"(rnd_32[j * 4 + i]), \"r\"(p_dropout_8bit_in_uint32_t));"
+          },
+          {
+            "file": "src/utils.h",
+            "line": 290,
+            "column": 19,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.wait_group %0;\\n\" :: \"n\"(N));"
+          },
+          {
+            "file": "src/dropout.h",
+            "line": 22,
+            "column": 65,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": ", offset(offset + (bid * nheads + hid) * 32 + tid % 32)"
+          },
+          {
+            "file": "src/flash_bwd_kernel.h",
+            "line": 493,
+            "column": 65,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "alibi.apply_alibi(scores, n_block * kBlockN + (tidx / 32 / AtomLayoutMS) * MMA_N_SdP * 16,"
+          },
+          {
+            "file": "src/flash_bwd_kernel.h",
+            "line": 507,
+            "column": 61,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "n_block * kBlockN + (tidx / 32 / AtomLayoutMS) * MMA_N_SdP * 16);"
+          },
+          {
+            "file": "src/flash_bwd_kernel.h",
+            "line": 516,
+            "column": 86,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "FLASH_NAMESPACE::apply_mask_causal(scores, n_block * kBlockN + (tidx / 32 / AtomLayoutMS) * MMA_N_SdP * 16,"
+          },
+          {
+            "file": "src/flash_bwd_kernel.h",
+            "line": 526,
+            "column": 85,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "FLASH_NAMESPACE::apply_mask_local(scores, n_block * kBlockN + (tidx / 32 / AtomLayoutMS) * MMA_N_SdP * 16,"
+          },
+          {
+            "file": "src/flash_bwd_kernel.h",
+            "line": 538,
+            "column": 32,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int warp_id = tidx / 32;"
+          },
+          {
+            "file": "src/flash_fwd_kernel.h",
+            "line": 338,
+            "column": 65,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "acc_s, n_block * kBlockN, m_block * kBlockM + (tidx / 32) * 16 + (tidx % 32) / 4, kNWarps * 16"
+          },
+          {
+            "file": "src/flash_fwd_kernel.h",
+            "line": 357,
+            "column": 61,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int block_row_idx = m_block * (kBlockM / 16) + tidx / 32;"
+          },
+          {
+            "file": "src/flash_fwd_kernel.h",
+            "line": 413,
+            "column": 65,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "acc_s, n_block * kBlockN, m_block * kBlockM + (tidx / 32) * 16 + (tidx % 32) / 4, kNWarps * 16"
+          },
+          {
+            "file": "src/flash_fwd_kernel.h",
+            "line": 419,
+            "column": 61,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int block_row_idx = m_block * (kBlockM / 16) + tidx / 32;"
+          },
+          {
+            "file": "src/flash_fwd_kernel.h",
+            "line": 902,
+            "column": 65,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "acc_s, n_block * kBlockN, m_block * kBlockM + (tidx / 32) * 16 + (tidx % 32) / 4, kNWarps * 16"
+          },
+          {
+            "file": "src/flash_fwd_kernel.h",
+            "line": 995,
+            "column": 65,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "acc_s, n_block * kBlockN, m_block * kBlockM + (tidx / 32) * 16 + (tidx % 32) / 4, kNWarps * 16"
+          }
+        ]
+      },
+      "rdna": {
+        "scan_time_seconds": 0.654,
+        "total_findings": 5,
+        "by_rule": {
+          "CF-PTX-001": 4,
+          "CF-ARCH-001": 1
+        },
+        "by_severity": {
+          "error": 5
+        },
+        "samples": [
+          {
+            "file": "src/dropout.h",
+            "line": 70,
+            "column": 29,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"set.le.u32.f16x2 %0, %1, %2;\\n\" : \"=r\"(mask) : \"r\"(rnd_32[j * 4 + i]), \"r\"(p_dropout_8bit_in_uint32_t));"
+          },
+          {
+            "file": "src/utils.h",
+            "line": 290,
+            "column": 19,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.wait_group %0;\\n\" :: \"n\"(N));"
+          },
+          {
+            "file": "src/philox.cuh",
+            "line": 17,
+            "column": 5,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm (\"mul.wide.u32 %0, %1, %2;\\n\\t\""
+          },
+          {
+            "file": "src/utils.h",
+            "line": 42,
+            "column": 5,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile( \\"
+          },
+          {
+            "file": "src/utils.h",
+            "line": 290,
+            "column": 5,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.wait_group %0;\\n\" :: \"n\"(N));"
+          }
+        ]
+      }
+    },
+    {
+      "slug": "bitsandbytes",
+      "repo": "bitsandbytes-foundation/bitsandbytes",
+      "repo_url": "https://github.com/bitsandbytes-foundation/bitsandbytes",
+      "commit_sha": "43bbf8bdef94f0120dba1a7180fd4baa9e077f04",
+      "directory_scanned": "csrc",
+      "files_scanned": 27,
+      "total_loc": 9271,
+      "cdna": {
+        "scan_time_seconds": 0.637,
+        "total_findings": 31,
+        "by_rule": {
+          "CF-PTX-001": 11,
+          "CF-ATTR-001": 7,
+          "CF-W64-001": 6,
+          "CF-WMMA-001": 4,
+          "CF-LIB-001": 2,
+          "CF-W64-004": 1
+        },
+        "by_severity": {
+          "error": 22,
+          "warning": 9
+        },
+        "samples": [
+          {
+            "file": "common.cuh",
+            "line": 38,
+            "column": 1,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "#define BNB_WARP_SIZE 32 // RDNA"
+          },
+          {
+            "file": "compat.cuh",
+            "line": 182,
+            "column": 1,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "#include <cublasLt.h>"
+          },
+          {
+            "file": "compat_device.cuh",
+            "line": 27,
+            "column": 1,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "#include <mma.h>"
+          },
+          {
+            "file": "gemm_4bit_mma.cuh",
+            "line": 45,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"cvt.rn.bf16x2.f32 %0, %1, %2;\" : \"=r\"(result) : \"f\"(hi), \"f\"(lo));"
+          },
+          {
+            "file": "gemm_4bit_simt.cu",
+            "line": 89,
+            "column": 5,
+            "rule_id": "CF-W64-004",
+            "severity": "error",
+            "snippet": "for (int offset = 16; offset > 0; offset >>= 1)"
+          },
+          {
+            "file": "kernels.cu",
+            "line": 521,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(BLOCK_SIZE / NUM_VALS, 1) __global__ void kPreconditionOptimizer32bit2State("
+          },
+          {
+            "file": "common.cuh",
+            "line": 41,
+            "column": 1,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "#define BNB_WARP_SIZE 32 // Other"
+          },
+          {
+            "file": "gemm_4bit_mma.cuh",
+            "line": 107,
+            "column": 21,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"st.global.cs.b32 [%0], %1;\" :: \"l\"(&C[m0 * N + n0]), \"r\"(c01));"
+          },
+          {
+            "file": "gemm_4bit_mma.cuh",
+            "line": 117,
+            "column": 21,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"st.global.cs.b32 [%0], %1;\" :: \"l\"(&C[m1 * N + n0]), \"r\"(c23));"
+          },
+          {
+            "file": "gemm_4bit_simt.cu",
+            "line": 140,
+            "column": 39,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "const int lane_id = threadIdx.x & 31;"
+          },
+          {
+            "file": "gemm_4bit_simt.cu",
+            "line": 141,
+            "column": 40,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "const int warp_id = threadIdx.x >> 5;"
+          },
+          {
+            "file": "gemm_4bit_simt.cu",
+            "line": 288,
+            "column": 13,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          },
+          {
+            "file": "gemm_4bit_sm75.cu",
+            "line": 34,
+            "column": 5,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          },
+          {
+            "file": "gemm_4bit_sm75.cu",
+            "line": 35,
+            "column": 10,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "\"mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 \""
+          },
+          {
+            "file": "gemm_4bit_sm75.cu",
+            "line": 50,
+            "column": 5,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          }
+        ]
+      },
+      "rdna": {
+        "scan_time_seconds": 0.627,
+        "total_findings": 24,
+        "by_rule": {
+          "CF-PTX-001": 11,
+          "CF-ATTR-001": 7,
+          "CF-WMMA-001": 4,
+          "CF-LIB-001": 2
+        },
+        "by_severity": {
+          "error": 15,
+          "warning": 9
+        },
+        "samples": [
+          {
+            "file": "compat.cuh",
+            "line": 182,
+            "column": 1,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "#include <cublasLt.h>"
+          },
+          {
+            "file": "compat_device.cuh",
+            "line": 27,
+            "column": 1,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "#include <mma.h>"
+          },
+          {
+            "file": "gemm_4bit_mma.cuh",
+            "line": 45,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"cvt.rn.bf16x2.f32 %0, %1, %2;\" : \"=r\"(result) : \"f\"(hi), \"f\"(lo));"
+          },
+          {
+            "file": "kernels.cu",
+            "line": 521,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(BLOCK_SIZE / NUM_VALS, 1) __global__ void kPreconditionOptimizer32bit2State("
+          },
+          {
+            "file": "gemm_4bit_mma.cuh",
+            "line": 107,
+            "column": 21,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"st.global.cs.b32 [%0], %1;\" :: \"l\"(&C[m0 * N + n0]), \"r\"(c01));"
+          },
+          {
+            "file": "gemm_4bit_mma.cuh",
+            "line": 117,
+            "column": 21,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"st.global.cs.b32 [%0], %1;\" :: \"l\"(&C[m1 * N + n0]), \"r\"(c23));"
+          },
+          {
+            "file": "gemm_4bit_simt.cu",
+            "line": 288,
+            "column": 13,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          },
+          {
+            "file": "gemm_4bit_sm75.cu",
+            "line": 34,
+            "column": 5,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          },
+          {
+            "file": "gemm_4bit_sm75.cu",
+            "line": 35,
+            "column": 10,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "\"mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 \""
+          },
+          {
+            "file": "gemm_4bit_sm75.cu",
+            "line": 50,
+            "column": 5,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          },
+          {
+            "file": "gemm_4bit_sm75.cu",
+            "line": 64,
+            "column": 5,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          },
+          {
+            "file": "gemm_4bit_sm80.cu",
+            "line": 34,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          },
+          {
+            "file": "gemm_4bit_sm80.cu",
+            "line": 35,
+            "column": 14,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "\"mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 \""
+          },
+          {
+            "file": "gemm_4bit_sm80.cu",
+            "line": 44,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile("
+          },
+          {
+            "file": "gemm_4bit_sm80.cu",
+            "line": 45,
+            "column": 14,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "\"mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 \""
+          }
+        ]
+      }
+    },
+    {
+      "slug": "faiss",
+      "repo": "facebookresearch/faiss",
+      "repo_url": "https://github.com/facebookresearch/faiss",
+      "commit_sha": "c9e5114b8b28a80fee1422f6c9ce9eafe7d039bf",
+      "directory_scanned": "faiss/gpu",
+      "files_scanned": 205,
+      "total_loc": 56018,
+      "cdna": {
+        "scan_time_seconds": 3.365,
+        "total_findings": 160,
+        "by_rule": {
+          "CF-PTX-001": 73,
+          "CF-W64-002": 30,
+          "CF-W64-001": 25,
+          "CF-W64-004": 12,
+          "CF-W64-005": 7,
+          "CF-W64-003": 6,
+          "CF-ATTR-001": 3,
+          "CF-W64-006": 2,
+          "CF-LIB-001": 1,
+          "CF-ROCM-001": 1
+        },
+        "by_severity": {
+          "error": 155,
+          "warning": 4,
+          "info": 1
+        },
+        "samples": [
+          {
+            "file": "impl/IcmEncoder.cu",
+            "line": 20,
+            "column": 1,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "#include <curand_kernel.h>"
+          },
+          {
+            "file": "impl/PQCodeDistances-inl.cuh",
+            "line": 34,
+            "column": 17,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__global__ void __launch_bounds__(getLaunchBound(), 3) pqCodeDistances("
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 292,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u8 {%0}, [%1];\" : \"=r\"(code32[0]) : \"l\"(p));"
+          },
+          {
+            "file": "impl/optimal_kmeans/GpuOptimalKMeans.cu",
+            "line": 121,
+            "column": 5,
+            "rule_id": "CF-W64-003",
+            "severity": "error",
+            "snippet": "const unsigned ballot = __ballot_sync(0xffffffffu, imp);"
+          },
+          {
+            "file": "impl/optimal_kmeans/GpuOptimalKMeans.cu",
+            "line": 121,
+            "column": 43,
+            "rule_id": "CF-W64-002",
+            "severity": "error",
+            "snippet": "const unsigned ballot = __ballot_sync(0xffffffffu, imp);"
+          },
+          {
+            "file": "impl/optimal_kmeans/GpuOptimalKMeans.cu",
+            "line": 122,
+            "column": 24,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "if ((threadIdx.x & 31) == 0 && ballot)"
+          },
+          {
+            "file": "impl/optimal_kmeans/GpuOptimalKMeans.cu",
+            "line": 124,
+            "column": 64,
+            "rule_id": "CF-W64-005",
+            "severity": "error",
+            "snippet": "stats + ST_GUESS_IMPROVED, (unsigned long long)__popc(ballot));"
+          },
+          {
+            "file": "impl/optimal_kmeans/GpuOptimalKMeans.cu",
+            "line": 263,
+            "column": 5,
+            "rule_id": "CF-W64-004",
+            "severity": "error",
+            "snippet": "for (int o = 16; o > 0; o >>= 1)"
+          },
+          {
+            "file": "impl/optimal_kmeans/OptimalKMeansPruned.cuh",
+            "line": 116,
+            "column": 39,
+            "rule_id": "CF-W64-006",
+            "severity": "error",
+            "snippet": "list[base + __popc(ballot & ((1u << lane) - 1))] = value;"
+          },
+          {
+            "file": "utils/DeviceDefs.cuh",
+            "line": 24,
+            "column": 5,
+            "rule_id": "CF-ROCM-001",
+            "severity": "warning",
+            "snippet": "#if __AMDGCN_WAVEFRONT_SIZE == 32u"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 303,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u16 {%0}, [%1];\" : \"=r\"(code32[0]) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 320,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u8 {%0}, [%1 + 0];\" : \"=r\"(a) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 321,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u8 {%0}, [%1 + 1];\" : \"=r\"(b) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 322,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u8 {%0}, [%1 + 2];\" : \"=r\"(c) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 337,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u32 {%0}, [%1];\" : \"=r\"(code32[0]) : \"l\"(p));"
+          }
+        ]
+      },
+      "rdna": {
+        "scan_time_seconds": 3.562,
+        "total_findings": 78,
+        "by_rule": {
+          "CF-PTX-001": 73,
+          "CF-ATTR-001": 3,
+          "CF-LIB-001": 1,
+          "CF-ROCM-001": 1
+        },
+        "by_severity": {
+          "error": 73,
+          "warning": 4,
+          "info": 1
+        },
+        "samples": [
+          {
+            "file": "impl/IcmEncoder.cu",
+            "line": 20,
+            "column": 1,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "#include <curand_kernel.h>"
+          },
+          {
+            "file": "impl/PQCodeDistances-inl.cuh",
+            "line": 34,
+            "column": 17,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__global__ void __launch_bounds__(getLaunchBound(), 3) pqCodeDistances("
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 292,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u8 {%0}, [%1];\" : \"=r\"(code32[0]) : \"l\"(p));"
+          },
+          {
+            "file": "utils/DeviceDefs.cuh",
+            "line": 24,
+            "column": 5,
+            "rule_id": "CF-ROCM-001",
+            "severity": "warning",
+            "snippet": "#if __AMDGCN_WAVEFRONT_SIZE == 32u"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 303,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u16 {%0}, [%1];\" : \"=r\"(code32[0]) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 320,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u8 {%0}, [%1 + 0];\" : \"=r\"(a) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 321,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u8 {%0}, [%1 + 1];\" : \"=r\"(b) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 322,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u8 {%0}, [%1 + 2];\" : \"=r\"(c) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 337,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.u32 {%0}, [%1];\" : \"=r\"(code32[0]) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 348,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.v2.u32 {%0, %1}, [%2];\""
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 363,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(LD_NC_V1 \" {%0}, [%1 + 0];\" : \"=r\"(code32[0]) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 364,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(LD_NC_V1 \" {%0}, [%1 + 4];\" : \"=r\"(code32[1]) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 365,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(LD_NC_V1 \" {%0}, [%1 + 8];\" : \"=r\"(code32[2]) : \"l\"(p));"
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 376,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(\"ld.global.cs.v4.u32 {%0, %1, %2, %3}, [%4];\""
+          },
+          {
+            "file": "impl/PQCodeLoad.cuh",
+            "line": 391,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm(LD_NC_V1 \" {%0}, [%1 + 0];\" : \"=r\"(code32[0]) : \"l\"(p));"
+          }
+        ]
+      }
+    },
+    {
+      "slug": "vllm",
+      "repo": "vllm-project/vllm",
+      "repo_url": "https://github.com/vllm-project/vllm",
+      "commit_sha": "9d96fcd5760a4a0074caddcc058838662ade2de9",
+      "directory_scanned": "csrc",
+      "files_scanned": 355,
+      "total_loc": 157812,
+      "cdna": {
+        "scan_time_seconds": 11.833,
+        "total_findings": 840,
+        "by_rule": {
+          "CF-PTX-001": 287,
+          "CF-W64-001": 239,
+          "CF-ARCH-001": 88,
+          "CF-W64-002": 66,
+          "CF-ATTR-001": 47,
+          "CF-W64-004": 29,
+          "CF-FP8-001": 28,
+          "CF-W64-005": 18,
+          "CF-W64-003": 16,
+          "CF-WMMA-001": 12,
+          "CF-W64-006": 7,
+          "CF-W64-007": 2,
+          "CF-CG-001": 1
+        },
+        "by_severity": {
+          "error": 762,
+          "warning": 78
+        },
+        "samples": [
+          {
+            "file": "attention/dcp_utils/dcp_direct_a2a_lse_reduce.cu",
+            "line": 168,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"trap;\");"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/dense_scan.cuh",
+            "line": 211,
+            "column": 38,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "const uint32_t math_thread_idx = warp_idx * 32 + lane_idx;"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/fused_mqa_topk.cu",
+            "line": 58,
+            "column": 10,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "\"cuTensorMapEncodeTiled\", &ptr, 12000, cudaEnableDefault, &status);"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
+            "line": 26,
+            "column": 1,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "#include <cuda_fp8.h>"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
+            "line": 126,
+            "column": 5,
+            "rule_id": "CF-W64-004",
+            "severity": "error",
+            "snippet": "for (uint32_t o = 16; o > 0; o >>= 1)"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
+            "line": 249,
+            "column": 22,
+            "rule_id": "CF-W64-005",
+            "severity": "error",
+            "snippet": "const uint32_t w = __ffs(__ballot_sync(kFullMask, incl >= rank)) - 1;"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
+            "line": 257,
+            "column": 5,
+            "rule_id": "CF-W64-003",
+            "severity": "error",
+            "snippet": "const uint32_t mask = __ballot_sync(kFullMask, above + v >= rank);"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
+            "line": 495,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(kNumThreads, 1) void fused_mqa_topk_fp8_prefill_kernel("
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/rescan.cuh",
+            "line": 93,
+            "column": 46,
+            "rule_id": "CF-W64-006",
+            "severity": "error",
+            "snippet": "pos = start + __popc(mask & ((1u << lane) - 1));"
+          },
+          {
+            "file": "attention/dsa/topk/cooperative_topk.cuh",
+            "line": 77,
+            "column": 26,
+            "rule_id": "CF-W64-002",
+            "severity": "error",
+            "snippet": "v += __shfl_xor_sync(0xFFFFFFFF, v, m, 32);"
+          },
+          {
+            "file": "fused_qknorm_rope_cache_kernel.cu",
+            "line": 241,
+            "column": 5,
+            "rule_id": "CF-W64-007",
+            "severity": "warning",
+            "snippet": "__syncwarp(subwarp_mask);"
+          },
+          {
+            "file": "hy_v4_ihc_kernels.cu",
+            "line": 122,
+            "column": 8,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "\"mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 \""
+          },
+          {
+            "file": "moe/grouped_topk_kernels.cu",
+            "line": 508,
+            "column": 36,
+            "rule_id": "CF-CG-001",
+            "severity": "warning",
+            "snippet": "cg::thread_block_tile<32> tile = cg::tiled_partition<32>(block);"
+          },
+          {
+            "file": "attention/dcp_utils/dcp_direct_common.cuh",
+            "line": 39,
+            "column": 3,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"trap;\");"
+          },
+          {
+            "file": "attention/dcp_utils/dcp_direct_common.cuh",
+            "line": 52,
+            "column": 3,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"trap;\");"
+          }
+        ]
+      },
+      "rdna": {
+        "scan_time_seconds": 10.882,
+        "total_findings": 465,
+        "by_rule": {
+          "CF-PTX-001": 287,
+          "CF-ARCH-001": 88,
+          "CF-ATTR-001": 47,
+          "CF-FP8-001": 28,
+          "CF-WMMA-001": 12,
+          "CF-W64-007": 2,
+          "CF-CG-001": 1
+        },
+        "by_severity": {
+          "error": 387,
+          "warning": 78
+        },
+        "samples": [
+          {
+            "file": "attention/dcp_utils/dcp_direct_a2a_lse_reduce.cu",
+            "line": 168,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"trap;\");"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/fused_mqa_topk.cu",
+            "line": 58,
+            "column": 10,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "\"cuTensorMapEncodeTiled\", &ptr, 12000, cudaEnableDefault, &status);"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
+            "line": 26,
+            "column": 1,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "#include <cuda_fp8.h>"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
+            "line": 495,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(kNumThreads, 1) void fused_mqa_topk_fp8_prefill_kernel("
+          },
+          {
+            "file": "fused_qknorm_rope_cache_kernel.cu",
+            "line": 241,
+            "column": 5,
+            "rule_id": "CF-W64-007",
+            "severity": "warning",
+            "snippet": "__syncwarp(subwarp_mask);"
+          },
+          {
+            "file": "hy_v4_ihc_kernels.cu",
+            "line": 122,
+            "column": 8,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "\"mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 \""
+          },
+          {
+            "file": "moe/grouped_topk_kernels.cu",
+            "line": 508,
+            "column": 36,
+            "rule_id": "CF-CG-001",
+            "severity": "warning",
+            "snippet": "cg::thread_block_tile<32> tile = cg::tiled_partition<32>(block);"
+          },
+          {
+            "file": "attention/dcp_utils/dcp_direct_common.cuh",
+            "line": 39,
+            "column": 3,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"trap;\");"
+          },
+          {
+            "file": "attention/dcp_utils/dcp_direct_common.cuh",
+            "line": 52,
+            "column": 3,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"trap;\");"
+          },
+          {
+            "file": "attention/dcp_utils/dcp_direct_common.cuh",
+            "line": 59,
+            "column": 3,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"st.global.release.sys.u32 [%0], %1;\""
+          },
+          {
+            "file": "attention/dcp_utils/dcp_direct_common.cuh",
+            "line": 68,
+            "column": 3,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"ld.global.acquire.sys.u32 %0, [%1];\""
+          },
+          {
+            "file": "attention/dcp_utils/dcp_direct_kv_gather.cu",
+            "line": 65,
+            "column": 7,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"trap;\");"
+          },
+          {
+            "file": "attention/dcp_utils/dcp_direct_q_gather.cu",
+            "line": 76,
+            "column": 7,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"trap;\");"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/common.cuh",
+            "line": 40,
+            "column": 3,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"\" ::: \"memory\");"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/common.cuh",
+            "line": 42,
+            "column": 3,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"\" ::: \"memory\");"
+          }
+        ]
+      }
+    },
+    {
+      "slug": "xformers",
+      "repo": "facebookresearch/xformers",
+      "repo_url": "https://github.com/facebookresearch/xformers",
+      "commit_sha": "25217ff933c4d6d29dcc4e26d487ab8e1c327fc1",
+      "directory_scanned": "xformers/csrc",
+      "files_scanned": 3,
+      "total_loc": 295,
+      "cdna": {
+        "scan_time_seconds": 0.019,
+        "total_findings": 0,
+        "by_rule": {},
+        "by_severity": {},
+        "samples": []
+      },
+      "rdna": {
+        "scan_time_seconds": 0.02,
+        "total_findings": 0,
+        "by_rule": {},
+        "by_severity": {},
+        "samples": []
+      }
+    },
+    {
+      "slug": "torchvision",
+      "repo": "pytorch/vision",
+      "repo_url": "https://github.com/pytorch/vision",
+      "commit_sha": "4174d08e42fb04453a373a1208bb086913347adf",
+      "directory_scanned": "torchvision/csrc/ops/cuda",
+      "files_scanned": 8,
+      "total_loc": 3994,
+      "cdna": {
+        "scan_time_seconds": 0.192,
+        "total_findings": 0,
+        "by_rule": {},
+        "by_severity": {},
+        "samples": []
+      },
+      "rdna": {
+        "scan_time_seconds": 0.192,
+        "total_findings": 0,
+        "by_rule": {},
+        "by_severity": {},
+        "samples": []
+      }
+    },
+    {
+      "slug": "cutlass-examples",
+      "repo": "NVIDIA/cutlass",
+      "repo_url": "https://github.com/NVIDIA/cutlass",
+      "commit_sha": "e85fea63e8f7c25dbfef3077ba440dab3a033f3a",
+      "directory_scanned": "examples",
+      "files_scanned": 376,
+      "total_loc": 160134,
+      "cdna": {
+        "scan_time_seconds": 8.161,
+        "total_findings": 76,
+        "by_rule": {
+          "CF-W64-001": 37,
+          "CF-W64-002": 18,
+          "CF-LIB-001": 7,
+          "CF-PTX-001": 7,
+          "CF-ATTR-001": 5,
+          "CF-ARCH-001": 1,
+          "CF-W64-004": 1
+        },
+        "by_severity": {
+          "error": 64,
+          "warning": 10,
+          "info": 2
+        },
+        "samples": [
+          {
+            "file": "111_hopper_ssd/CMakeLists.txt",
+            "line": 31,
+            "column": 27,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "PROPERTY COMPILE_FLAGS \"--use_fast_math\""
+          },
+          {
+            "file": "112_blackwell_ssd/utils/pipeline.h",
+            "line": 219,
+            "column": 7,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile (\"brkpt;\\n\" ::);"
+          },
+          {
+            "file": "13_two_tensor_op_fusion/kernel/b2b_gemm.h",
+            "line": 653,
+            "column": 32,
+            "rule_id": "CF-W64-002",
+            "severity": "error",
+            "snippet": "int warp_idx = __shfl_sync(0xffffffff, threadIdx.x / 32, 0);"
+          },
+          {
+            "file": "13_two_tensor_op_fusion/kernel/b2b_gemm.h",
+            "line": 653,
+            "column": 56,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int warp_idx = __shfl_sync(0xffffffff, threadIdx.x / 32, 0);"
+          },
+          {
+            "file": "41_fused_multi_head_attention/kernel_backward.h",
+            "line": 2544,
+            "column": 17,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__global__ void __launch_bounds__(AK::kNumThreads, AK::kMinBlocksPerSm)"
+          },
+          {
+            "file": "93_blackwell_low_latency_gqa/common.cuh",
+            "line": 134,
+            "column": 17,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.ca.shared.global.L2::128B [%0], [%1], %2;\\n\""
+          },
+          {
+            "file": "93_blackwell_low_latency_gqa/tgv_gqa.cuh",
+            "line": 408,
+            "column": 5,
+            "rule_id": "CF-W64-004",
+            "severity": "error",
+            "snippet": "for (int i = 16; i >= 1; i /= 2) {"
+          },
+          {
+            "file": "112_blackwell_ssd/CMakeLists.txt",
+            "line": 33,
+            "column": 27,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "PROPERTY COMPILE_FLAGS \"--use_fast_math\""
+          },
+          {
+            "file": "13_two_tensor_op_fusion/kernel/b2b_gemm.h",
+            "line": 654,
+            "column": 34,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int lane_idx = threadIdx.x % 32;"
+          },
+          {
+            "file": "13_two_tensor_op_fusion/kernel/b2b_implicit_gemm_convolution.h",
+            "line": 371,
+            "column": 32,
+            "rule_id": "CF-W64-002",
+            "severity": "error",
+            "snippet": "int warp_idx = __shfl_sync(0xffffffff, threadIdx.x / 32, 0);"
+          },
+          {
+            "file": "13_two_tensor_op_fusion/kernel/b2b_implicit_gemm_convolution.h",
+            "line": 371,
+            "column": 56,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int warp_idx = __shfl_sync(0xffffffff, threadIdx.x / 32, 0);"
+          },
+          {
+            "file": "13_two_tensor_op_fusion/kernel/b2b_implicit_gemm_convolution.h",
+            "line": 372,
+            "column": 34,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int lane_idx = threadIdx.x % 32;"
+          },
+          {
+            "file": "35_gemm_softmax/gemm_with_epilogue_visitor.h",
+            "line": 450,
+            "column": 32,
+            "rule_id": "CF-W64-002",
+            "severity": "error",
+            "snippet": "int warp_idx = __shfl_sync(0xffffffff, threadIdx.x / 32, 0);"
+          },
+          {
+            "file": "35_gemm_softmax/gemm_with_epilogue_visitor.h",
+            "line": 450,
+            "column": 56,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int warp_idx = __shfl_sync(0xffffffff, threadIdx.x / 32, 0);"
+          },
+          {
+            "file": "35_gemm_softmax/gemm_with_epilogue_visitor.h",
+            "line": 452,
+            "column": 34,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "int lane_idx = threadIdx.x % 32;"
+          }
+        ]
+      },
+      "rdna": {
+        "scan_time_seconds": 8.105,
+        "total_findings": 20,
+        "by_rule": {
+          "CF-LIB-001": 7,
+          "CF-PTX-001": 7,
+          "CF-ATTR-001": 5,
+          "CF-ARCH-001": 1
+        },
+        "by_severity": {
+          "warning": 10,
+          "error": 8,
+          "info": 2
+        },
+        "samples": [
+          {
+            "file": "111_hopper_ssd/CMakeLists.txt",
+            "line": 31,
+            "column": 27,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "PROPERTY COMPILE_FLAGS \"--use_fast_math\""
+          },
+          {
+            "file": "112_blackwell_ssd/utils/pipeline.h",
+            "line": 219,
+            "column": 7,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile (\"brkpt;\\n\" ::);"
+          },
+          {
+            "file": "41_fused_multi_head_attention/kernel_backward.h",
+            "line": 2544,
+            "column": 17,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__global__ void __launch_bounds__(AK::kNumThreads, AK::kMinBlocksPerSm)"
+          },
+          {
+            "file": "93_blackwell_low_latency_gqa/common.cuh",
+            "line": 134,
+            "column": 17,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.ca.shared.global.L2::128B [%0], [%1], %2;\\n\""
+          },
+          {
+            "file": "112_blackwell_ssd/CMakeLists.txt",
+            "line": 33,
+            "column": 27,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "PROPERTY COMPILE_FLAGS \"--use_fast_math\""
+          },
+          {
+            "file": "41_fused_multi_head_attention/iterators/epilogue_predicated_tile_iterator.h",
+            "line": 316,
+            "column": 13,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"prefetch.global.L1 [ %1 ];\" : \"=l\"(addr) : \"l\"(addr));"
+          },
+          {
+            "file": "41_fused_multi_head_attention/kernel_backward.h",
+            "line": 40,
+            "column": 1,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "#include <curand_kernel.h>"
+          },
+          {
+            "file": "41_fused_multi_head_attention/kernel_backward.h",
+            "line": 213,
+            "column": 7,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"st.global.cg.b32 [%0], %1;\\n\" : : \"l\"(lock), \"r\"(status));"
+          },
+          {
+            "file": "41_fused_multi_head_attention/kernel_backward.h",
+            "line": 2553,
+            "column": 17,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__global__ void __launch_bounds__(AK::kNumThreads, AK::kMinBlocksPerSm)"
+          },
+          {
+            "file": "41_fused_multi_head_attention/kernel_forward.h",
+            "line": 39,
+            "column": 1,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "#include <curand_kernel.h>"
+          },
+          {
+            "file": "41_fused_multi_head_attention/kernel_forward.h",
+            "line": 1312,
+            "column": 17,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__global__ void __launch_bounds__(AK::kNumThreads, AK::kMinBlocksPerSm)"
+          },
+          {
+            "file": "41_fused_multi_head_attention/kernel_forward.h",
+            "line": 1321,
+            "column": 17,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__global__ void __launch_bounds__(AK::kNumThreads, AK::kMinBlocksPerSm)"
+          },
+          {
+            "file": "59_ampere_gather_scatter_conv/ampere_gather_scatter_conv.cu",
+            "line": 77,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(Operator::MaxThreadsPerBlock, Operator::MinBlocksPerMultiprocessor)"
+          },
+          {
+            "file": "77_blackwell_fmha/CMakeLists.txt",
+            "line": 39,
+            "column": 22,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "COMPILE_FLAGS \"--use_fast_math -ftemplate-backtrace-limit=0\""
+          },
+          {
+            "file": "77_blackwell_fmha/CMakeLists.txt",
+            "line": 183,
+            "column": 65,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "target_compile_options(77_blackwell_mla_2sm_${PREC} PRIVATE -Xptxas -v)"
+          }
+        ]
+      }
+    },
+    {
+      "slug": "cupy",
+      "repo": "cupy/cupy",
+      "repo_url": "https://github.com/cupy/cupy",
+      "commit_sha": "3988a7ca36c9c089b9ada4f9a7c849fa652fe98c",
+      "directory_scanned": "cupy/_core/include",
+      "files_scanned": 34,
+      "total_loc": 6572,
+      "cdna": {
+        "scan_time_seconds": 0.324,
+        "total_findings": 0,
+        "by_rule": {},
+        "by_severity": {},
+        "samples": []
+      },
+      "rdna": {
+        "scan_time_seconds": 0.317,
+        "total_findings": 0,
+        "by_rule": {},
+        "by_severity": {},
+        "samples": []
+      }
+    },
+    {
+      "slug": "whisper-cpp",
+      "repo": "ggml-org/whisper.cpp",
+      "repo_url": "https://github.com/ggml-org/whisper.cpp",
+      "commit_sha": "c331e9ca30b539cb5104150cabd654b6d6cd011c",
+      "directory_scanned": "ggml/src/ggml-cuda",
+      "files_scanned": 315,
+      "total_loc": 56334,
+      "cdna": {
+        "scan_time_seconds": 4.246,
+        "total_findings": 129,
+        "by_rule": {
+          "CF-PTX-001": 42,
+          "CF-ATTR-001": 28,
+          "CF-WMMA-001": 26,
+          "CF-W64-001": 12,
+          "CF-LIB-001": 11,
+          "CF-ARCH-001": 7,
+          "CF-FP8-001": 3
+        },
+        "by_severity": {
+          "error": 87,
+          "warning": 38,
+          "info": 4
+        },
+        "samples": [
+          {
+            "file": "CMakeLists.txt",
+            "line": 185,
+            "column": 13,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "if (NCCL_FOUND)"
+          },
+          {
+            "file": "common.cuh",
+            "line": 46,
+            "column": 1,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "#define WARP_SIZE 32"
+          },
+          {
+            "file": "common.cuh",
+            "line": 1046,
+            "column": 11,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "const __nv_fp8_e4m3 xf(x);"
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 29,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 29,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
+          },
+          {
+            "file": "fattn-common.cuh",
+            "line": 998,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(FATTN_KQ_STRIDE/2, 1)"
+          },
+          {
+            "file": "mma.cuh",
+            "line": 1079,
+            "column": 13,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "asm(\"mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\""
+          },
+          {
+            "file": "CMakeLists.txt",
+            "line": 195,
+            "column": 20,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "set(CUDA_FLAGS -use_fast_math -extended-lambda)"
+          },
+          {
+            "file": "common.cuh",
+            "line": 248,
+            "column": 9,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "#define NCCL_CHECK(err) CUDA_CHECK_GEN(err, ncclSuccess, ncclGetErrorString)"
+          },
+          {
+            "file": "common.cuh",
+            "line": 1498,
+            "column": 84,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "CUBLAS_CHECK(cublasSetMathMode(cublas_handles[device][curr_stream_no], CUBLAS_TF32_TENSOR_OP_MATH));"
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 32,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 32,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 35,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 35,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 40,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+          }
+        ]
+      },
+      "rdna": {
+        "scan_time_seconds": 4.184,
+        "total_findings": 117,
+        "by_rule": {
+          "CF-PTX-001": 42,
+          "CF-ATTR-001": 28,
+          "CF-WMMA-001": 26,
+          "CF-LIB-001": 11,
+          "CF-ARCH-001": 7,
+          "CF-FP8-001": 3
+        },
+        "by_severity": {
+          "error": 75,
+          "warning": 38,
+          "info": 4
+        },
+        "samples": [
+          {
+            "file": "CMakeLists.txt",
+            "line": 185,
+            "column": 13,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "if (NCCL_FOUND)"
+          },
+          {
+            "file": "common.cuh",
+            "line": 1046,
+            "column": 11,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "const __nv_fp8_e4m3 xf(x);"
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 29,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 29,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
+          },
+          {
+            "file": "fattn-common.cuh",
+            "line": 998,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(FATTN_KQ_STRIDE/2, 1)"
+          },
+          {
+            "file": "mma.cuh",
+            "line": 1079,
+            "column": 13,
+            "rule_id": "CF-WMMA-001",
+            "severity": "error",
+            "snippet": "asm(\"mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\""
+          },
+          {
+            "file": "CMakeLists.txt",
+            "line": 195,
+            "column": 20,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "set(CUDA_FLAGS -use_fast_math -extended-lambda)"
+          },
+          {
+            "file": "common.cuh",
+            "line": 248,
+            "column": 9,
+            "rule_id": "CF-LIB-001",
+            "severity": "info",
+            "snippet": "#define NCCL_CHECK(err) CUDA_CHECK_GEN(err, ncclSuccess, ncclGetErrorString)"
+          },
+          {
+            "file": "common.cuh",
+            "line": 1498,
+            "column": 84,
+            "rule_id": "CF-LIB-001",
+            "severity": "warning",
+            "snippet": "CUBLAS_CHECK(cublasSetMathMode(cublas_handles[device][curr_stream_no], CUBLAS_TF32_TENSOR_OP_MATH));"
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 32,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 32,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 35,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 35,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 40,
+            "column": 9,
+            "rule_id": "CF-PTX-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+          },
+          {
+            "file": "cp-async.cuh",
+            "line": 40,
+            "column": 23,
+            "rule_id": "CF-ARCH-001",
+            "severity": "error",
+            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+          }
+        ]
+      }
+    }
+  ]
+}
