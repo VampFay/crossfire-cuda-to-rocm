@@ -26,7 +26,9 @@ See the full reproducible report in [benchmarks/BENCHMARKS.md](benchmarks/BENCHM
 | Benchmark Suite | Scope | Verified Result |
 |---|---|---|
 | **Labeled Ground-Truth Accuracy Corpus** (`run_accuracy_benchmark.py`) | 48 self-contained CUDA/C++ cases (33 positive, 15 negative controls) across all 16 rules (`cdna` & `rdna`) | **Precision `1.0000`**, **Recall `1.0000`**, **F1 `1.0000`**, **FPR `0.0000`** (`34 TP`, `0 FP`, `0 FN`, `734 TN`) |
-| **10-Repo OSS CUDA Sweep** (`run_oss_benchmark.py`) | `llama.cpp`, `flash-attention`, `bitsandbytes`, `faiss`, `vllm`, `xformers`, `pytorch/vision`, `cutlass`, `cupy`, `whisper.cpp` (**1,785 files**, **520,544 LOC**) | **1,391 findings** (`--target cdna`, `34.17s`) / **826 findings** (`--target rdna`, `33.23s`) |
+| **50-Finding Manual OSS Precision Audit** (`vllm`, `faiss`, `cutlass`, `flash-attn`, `bitsandbytes`) | 50 sampled `--target cdna` findings (10/repo) checked against surrounding `#if` guards | **42/50 TP (`84.0%`)** initial -> **50/50 TP (`100.0%`)** after `BNB_HIP`/`USE_AMD_ROCM`/`__GFX9__`/`ROCM_VERSION` fixes |
+| **Head-to-Head vs `rocm-check` `0.2.1`** (`run_competitor_benchmark.py`) | Same 48-case kernel/build corpus (33 pos, 15 neg) | Hazard-specific recall: **Crossfire `33/33` (`100%`, `0/15` FPR)** vs **`rocm-check` `1/33` (`3.0%`)** (`14/15` `any_finding` FPR) |
+| **10-Repo OSS CUDA Sweep** (`run_oss_benchmark.py`) | `llama.cpp`, `flash-attention`, `bitsandbytes`, `faiss`, `vllm`, `xformers`, `pytorch/vision`, `cutlass`, `cupy`, `whisper.cpp` (**1,785 files**, **520,544 LOC**) | **1,306 findings** (`--target cdna`, `41.03s`) / **748 findings** (`--target rdna`, `39.33s`) |
 | **ROCm Hardware Execution** (`run_hardware_validation.py`) | 23 samples in `samples/cuda/` (`hipcc` + `rocminfo` + `crossfire verify`) | Pending live MI300X (`gfx942`) / RX 7900 XTX (`gfx1100`) run |
 
 ---
@@ -52,6 +54,10 @@ crossfire audit samples/cuda/ --target cdna --format terminal
 crossfire audit samples/cuda/ --target rdna --format terminal
 crossfire audit samples/cuda/ --format sarif --output crossfire.sarif
 crossfire audit samples/cuda/ --ignore CF-LIB-001 --format json --fail-on error
+
+# Legacy CUDA repo debt-gating (fail CI only on newly introduced hazards)
+crossfire audit ./src --format json --output crossfire-baseline.json --fail-on none
+crossfire audit ./src --baseline crossfire-baseline.json --fail-on error
 ```
 
 ---
@@ -104,6 +110,7 @@ jobs:
           target: "cdna"
           fail-on: "error"
           sarif-file: "crossfire.sarif"
+          # baseline: "crossfire-baseline.json"  # optional: gate only newly introduced hazards
       - uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:

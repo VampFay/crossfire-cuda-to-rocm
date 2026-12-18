@@ -26,6 +26,10 @@ inputs:
     description: "Optional pip package/path override (defaults to local crossfire-rocm repo if present, else crossfire-rocm)."
     required: false
     default: ""
+  baseline:
+    description: "Optional path to a crossfire audit JSON baseline; suppress pre-existing findings so CI only fails on new debt."
+    required: false
+    default: ""
 
 outputs:
   sarif-file:
@@ -65,6 +69,7 @@ runs:
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_TARGET: ${{ inputs.target }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
         EVENT_NAME: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
         BEFORE_SHA: ${{ github.event.before }}
@@ -119,10 +124,15 @@ runs:
         JSON_REPORT=$(mktemp)
         trap 'rm -f "$JSON_REPORT"' EXIT
 
-        crossfire audit "${TARGETS[@]}" --target "$INPUT_TARGET" --format json --output "$JSON_REPORT" --fail-on none
+        declare -a BASELINE_ARGS=()
+        if [ -n "$INPUT_BASELINE" ]; then
+          BASELINE_ARGS=(--baseline "$INPUT_BASELINE")
+        fi
+
+        crossfire audit "${TARGETS[@]}" --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format json --output "$JSON_REPORT" --fail-on none
 
         if [ -n "$INPUT_SARIF_FILE" ]; then
-          crossfire audit "${TARGETS[@]}" --target "$INPUT_TARGET" --format sarif --output "$INPUT_SARIF_FILE" --fail-on none
+          crossfire audit "${TARGETS[@]}" --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format sarif --output "$INPUT_SARIF_FILE" --fail-on none
           echo "sarif-file=$INPUT_SARIF_FILE" >> "$GITHUB_OUTPUT"
         else
           echo "sarif-file=" >> "$GITHUB_OUTPUT"
