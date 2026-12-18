@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     app_name: str = "Crossfire"
     app_version: str = "1.0.0rc1"
     debug: bool = False
+    crossfire_data_dir: str = ""
 
     # ---- Provider Routing ----
     crossfire_provider: str = "auto"

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -22,6 +23,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from loguru import logger
+
+from crossfire.config import settings
 
 # ============================================================
 # Schema
@@ -104,17 +107,28 @@ def _hash_source(source: str) -> str:
 # Translation memory store
 # ============================================================
 
+def default_translation_memory_path() -> Path:
+    """Resolve the default SQLite path outside site-packages."""
+    data_dir = (
+        os.environ.get("CROSSFIRE_DATA_DIR")
+        or settings.crossfire_data_dir
+        or str(Path.home() / ".cache" / "crossfire")
+    )
+    return Path(data_dir) / "translation_memory.db"
+
+
 class TranslationMemory:
     """SQLite-backed translation memory."""
 
-    def __init__(self, db_path: str | None = None):
+    def __init__(self, db_path: str | Path | None = None):
         if db_path is None:
-            db_path = str(Path(__file__).parent.parent.parent / "data" / "translation_memory.db")
-        self.db_path = db_path
+            db_path = default_translation_memory_path()
+        resolved_path = str(db_path)
+        self.db_path = resolved_path
         self._local = threading.local()
-        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(resolved_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
-        logger.info(f"TranslationMemory initialized at {db_path}")
+        logger.info(f"TranslationMemory initialized at {resolved_path}")
 
     def _get_conn(self) -> sqlite3.Connection:
         """Get a thread-local connection."""
