@@ -60,14 +60,18 @@ async def lifespan(app: FastAPI):
     # Check vLLM availability
     try:
         import httpx
-        async with httpx.AsyncClient() as http:
-            resp = await http.get(f"{settings.vllm_url}/health", timeout=2.0)
-            if resp.status_code == 200:
-                logger.info("  vLLM: AVAILABLE")
-            else:
-                logger.warning(f"  vLLM: status {resp.status_code}")
-    except (ImportError, OSError, ValueError) as e:
-        logger.warning(f"  vLLM not reachable: {e}")
+    except ImportError as e:
+        logger.warning(f"  vLLM check skipped: {e}")
+    else:
+        try:
+            async with httpx.AsyncClient() as http:
+                resp = await http.get(f"{settings.vllm_url}/health", timeout=2.0)
+                if resp.status_code == 200:
+                    logger.info("  vLLM: AVAILABLE")
+                else:
+                    logger.warning(f"  vLLM: status {resp.status_code}")
+        except (httpx.HTTPError, OSError, ValueError) as e:
+            logger.warning(f"  vLLM not reachable: {e}")
 
     # Check HIPIFY availability
     import shutil

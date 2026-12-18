@@ -55,6 +55,24 @@ class TestAPIRoutes:
         assert "version" in data
         assert "amd_gpu_available" in data
 
+    def test_lifespan_handles_unreachable_vllm(self, monkeypatch):
+        """Lifespan startup should not crash when vLLM /health is unreachable."""
+        import socket
+
+        from crossfire.config import settings
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            unused_port = sock.getsockname()[1]
+
+        monkeypatch.setenv("ALLOW_UNAUTHENTICATED_API", "true")
+        monkeypatch.setattr(settings, "vllm_url", f"http://127.0.0.1:{unused_port}")
+
+        with TestClient(app) as client:
+            response = client.get("/health")
+            assert response.status_code == 200
+            assert response.json()["status"] == "ok"
+
     def test_root_endpoint(self, client):
         """GET / should return project info."""
         response = client.get("/")
