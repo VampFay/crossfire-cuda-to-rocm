@@ -99,6 +99,7 @@ class TestWave1BClosures:
             filename="k.hip",
             include_dirs=[str(inc_dir)],
             hip_platform="nvidia",
+            allowed_include_roots=[str(tmp_path)],
         )
         assert res.success is True
         assert captured_cmds
@@ -248,6 +249,7 @@ class TestMultiFileMigrationAndBuildPatches:
         monkeypatch.setattr(repo_cloner, "fetch_repo_contents", fake_fetch)
         monkeypatch.setattr("crossfire.agents.graph.run_agent", real_result_run_agent)
         monkeypatch.setattr("crossfire.config.settings.redis_url", "redis://127.0.0.1:1/0")
+        monkeypatch.setenv("ALLOW_UNAUTHENTICATED_API", "true")
 
         resp = TestClient(app).post(
             "/api/translate-repo",

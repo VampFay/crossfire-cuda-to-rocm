@@ -305,7 +305,45 @@ def test_cli_verify_success_and_failure(tmp_path, monkeypatch, capsys):
     assert rc == 0
     payload = json.loads(captured.out)
     assert payload["success"] is True
+    assert payload["compile_success"] is True
+    assert payload["execution_success"] is True
+    assert payload["baseline_available"] is True
+    assert payload["baseline_source"] == "signed_artifact"
+    assert payload["differentially_verified"] is True
+    assert payload["verification_level"] == "differentially_verified"
+    assert "differentially verified" in captured.err.lower()
     assert payload["arch"] == "gfx942"
+
+    # Running verify without any baseline reports executed (not differentially verified)
+    rc_no_base = main(["verify", str(hip_file), "--arch", "gfx942"])
+    cap_no_base = capsys.readouterr()
+    assert rc_no_base == 0
+    p_no_base = json.loads(cap_no_base.out)
+    assert p_no_base["success"] is True
+    assert p_no_base["compile_success"] is True
+    assert p_no_base["execution_success"] is True
+    assert p_no_base["baseline_available"] is False
+    assert p_no_base["baseline_source"] is None
+    assert p_no_base["differentially_verified"] is False
+    assert p_no_base["verification_level"] == "executed"
+    assert "without a baseline" in cap_no_base.err.lower()
+
+    # Failing diff reports failed level even when compile + run succeeded
+    class DiffFailingSandbox(PassingSandbox):
+        def diff(self, actual, baseline, threshold=1e-5, baseline_source="analytical"):
+            return DiffResult(success=False, max_abs_error=1.0, mse=1.0, threshold=threshold)
+
+    monkeypatch.setattr("crossfire.sandbox.compiler.SandboxClient", DiffFailingSandbox)
+    rc_diff_fail = main(["verify", str(hip_file), "--baseline", str(baseline_file)])
+    cap_diff_fail = capsys.readouterr()
+    assert rc_diff_fail == 1
+    p_diff_fail = json.loads(cap_diff_fail.out)
+    assert p_diff_fail["success"] is False
+    assert p_diff_fail["compile_success"] is True
+    assert p_diff_fail["execution_success"] is True
+    assert p_diff_fail["baseline_available"] is True
+    assert p_diff_fail["differentially_verified"] is False
+    assert p_diff_fail["verification_level"] == "failed"
 
     class FailingSandbox(PassingSandbox):
         async def compile(self, hip_source, filename="translated.hip"):
@@ -313,7 +351,61 @@ def test_cli_verify_success_and_failure(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr("crossfire.sandbox.compiler.SandboxClient", FailingSandbox)
     rc_fail = main(["verify", str(hip_file), "--baseline", str(baseline_file)])
+    cap_fail = capsys.readouterr()
     assert rc_fail == 1
+    p_fail = json.loads(cap_fail.out)
+    assert p_fail["compile_success"] is False
+    assert p_fail["execution_success"] is False
+    assert p_fail["differentially_verified"] is False
+    assert p_fail["verification_level"] == "failed"
+
+
+def test_cli_port_accepts_openrouter_provider(tmp_path, monkeypatch, capsys):
+    """crossfire port accepts openrouter in PROVIDER_CHOICES and passes it to ProviderRegistry."""
+    from crossfire.cli import PROVIDER_CHOICES
+
+    assert "openrouter" in PROVIDER_CHOICES
+
+    seen_providers: list[str] = []
+
+    class FakeClient:
+        async def translate(self, cuda_source, rag_context="", error_feedback=None):
+            return ModelResponse(
+                code="#include <hip/hip_runtime.h>\n// openrouter ported\n",
+                tokens_used=12,
+                cost_usd=0.0005,
+                used_stub=False,
+                model_name="anthropic/claude-sonnet-4-6",
+            )
+
+    class FakeRegistry:
+        def get_client(self, provider="auto"):
+            seen_providers.append(provider)
+            return FakeClient()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "crossfire.models.registry",
+        SimpleNamespace(ProviderRegistry=FakeRegistry),
+    )
+
+    out_hip = tmp_path / "openrouter.hip"
+    rc = main(
+        [
+            "port",
+            str(SAMPLE_VECTOR_ADD),
+            "--provider",
+            "openrouter",
+            "--no-sandbox",
+            "--output",
+            str(out_hip),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert seen_providers == ["openrouter"]
+    summary = json.loads(captured.out)
+    assert summary["provider"] == "openrouter"
 
 
 def test_cli_serve_invokes_uvicorn(monkeypatch):

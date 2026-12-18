@@ -7,9 +7,15 @@
 
 ![Crossfire](assets/cover_image.png)
 
-Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 static auditor** (with SARIF 2.1.0 output and a GitHub Action), a **provider-agnostic LLM repair agent** (Anthropic Claude, Ollama, vLLM, Fireworks, OpenAI, Gemini), and an **ephemeral Docker ROCm compile-run-diff sandbox**.
+Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 static auditor** (ready for CI use, with SARIF 2.1.0 output and a GitHub Action), a **provider-agnostic LLM repair agent** (Beta, pending live MI300X ROCm CI validation; Anthropic Claude, Ollama, vLLM, Fireworks, OpenAI, Gemini, OpenRouter), and an **ephemeral Docker ROCm compile-run-diff sandbox** (Beta, pending live ROCm hardware CI).
 
-- [Demo Video](https://github.com/VampFay/crossfire-cuda-to-rocm/releases)
+## Maturity & Component Status
+
+| Component | Status | Notes |
+|---|---|---|
+| **Wave64 Static Auditor & `crossfire audit` CLI / GitHub Action** | **CI-Ready** | Zero GPU, zero API keys, deterministic AST + regex rules, SARIF 2.1.0 |
+| **Multi-Provider LLM Agent (`crossfire port`)** | **Beta** | End-to-end mocked/stubbed test suite passes; live ROCm hardware CI pending |
+| **Ephemeral Docker ROCm Sandbox (`crossfire verify` / API)** | **Beta** | Hardened `docker run --rm` invocation tested; requires live AMD ROCm 7.2 host for execution |
 
 ---
 
@@ -18,14 +24,20 @@ Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 st
 Audit any CUDA codebase on a laptop or CI runner for Wave64 traps, inline PTX, Tensor Core intrinsics, and library portability gaps:
 
 ```bash
+# Core CLI + Wave64 static auditor (zero GPU / lightweight)
 pip install crossfire-rocm
 crossfire audit ./src --format terminal
+
+# Optional extras:
+pip install "crossfire-rocm[server]"   # FastAPI backend, Web UI, Redis/RQ worker
+pip install "crossfire-rocm[rag]"      # ChromaDB + sentence-transformers RAG retriever
 ```
 
-Emit SARIF 2.1.0 for GitHub Code Scanning, target AMD CDNA/RDNA specifically, or suppress rules via `// crossfire-ignore` / `[tool.crossfire]`:
+Emit SARIF 2.1.0 for GitHub Code Scanning, target AMD CDNA (`--target cdna`) or RDNA Wave32 (`--target rdna`, skipping Wave64-only `CF-W64-001`..`006`), or suppress rules via `// crossfire-ignore` / `[tool.crossfire]`:
 
 ```bash
 crossfire audit samples/cuda/ --target cdna --format terminal
+crossfire audit samples/cuda/ --target rdna --format terminal
 crossfire audit samples/cuda/ --format sarif --output crossfire.sarif
 crossfire audit samples/cuda/ --ignore CF-LIB-001 --format json --fail-on error
 ```
@@ -36,12 +48,12 @@ crossfire audit samples/cuda/ --ignore CF-LIB-001 --format json --fail-on error
 
 | Rule ID | Severity | What It Catches |
 |---|---|---|
-| `CF-W64-001` | `error` | Hardcoded warp size `32` (`#define WARP_SIZE 32`, `tid & 31`, `tid % 32`, `tid >> 5`, `shared[tid / 32]` in device/GPU scope) |
-| `CF-W64-002` | `error` | 32-bit active mask (`0xFFFFFFFF`, `~0u`, `UINT_MAX`) in `__shfl_*_sync`, `__ballot_sync`, `__any_sync`, `__all_sync`, `__activemask` |
-| `CF-W64-003` | `error` | 32-bit `uint32_t` / `unsigned int` storing `__ballot_sync` or `__activemask` (truncates lanes 32–63 on Wave64) |
-| `CF-W64-004` | `error` | Warp-shuffle reduction loop starting at `offset = 16` instead of `warpSize / 2` |
-| `CF-W64-005` | `error` | 32-bit bit-intrinsics (`__popc`, `__ffs`, `__clz`, `__brev`) applied to `__ballot_sync` / `__activemask` (use `*ll` variants) |
-| `CF-W64-006` | `error` | 32-bit lane bit-shift (`1 << lane`, `1u << lane_id`) invoking UB when `lane >= 32` on Wave64 (use `1ULL << lane`) |
+| `CF-W64-001` | `error` (`cdna`/`all`, skipped on `rdna`) | Hardcoded warp size `32` (`#define WARP_SIZE 32`, `tid & 31`, `tid % 32`, `tid >> 5`, `shared[tid / 32]` on GPU warp/thread vars) |
+| `CF-W64-002` | `error` (`cdna`/`all`, skipped on `rdna`) | 32-bit active mask (`0xFFFFFFFF`, `~0u`, `UINT_MAX`) in `__shfl_*_sync`, `__ballot_sync`, `__any_sync`, `__all_sync`, `__activemask` |
+| `CF-W64-003` | `error` (`cdna`/`all`, skipped on `rdna`) | 32-bit `uint32_t` / `unsigned int` storing `__ballot`, `__ballot_sync`, or `__activemask` (truncates lanes 32–63 on Wave64) |
+| `CF-W64-004` | `error` (`cdna`/`all`, skipped on `rdna`) | Warp-shuffle reduction loop starting at `offset = 16` instead of `warpSize / 2` |
+| `CF-W64-005` | `error` (`cdna`/`all`, skipped on `rdna`) | 32-bit bit-intrinsics (`__popc`, `__ffs`, `__clz`, `__brev`) applied to `__ballot` / `__ballot_sync` / `__activemask` (use `*ll` variants) |
+| `CF-W64-006` | `error` (`cdna`/`all`, skipped on `rdna`) | 32-bit lane bit-shift (`1 << lane`, `1u << lane_id`) invoking UB when `lane >= 32` on Wave64 (use `1ULL << lane`) |
 | `CF-W64-007` | `warning` | Partial/non-full `__syncwarp(mask)` mask argument with non-trivial divergence semantics on AMD SIMT |
 | `CF-CDNA-001` | `error` (`cdna`) / `warning` (`all`) | Hardware texture/image calls (`tex1D`, `tex2D`, `cudaTextureObject_t`, `surf2D*`) unsupported on CDNA (`__HIP_NO_IMAGE_SUPPORT == 1`) |
 | `CF-ARCH-001` | `error` | NVIDIA-only async copy / Hopper TMA primitives (`__pipeline_memcpy_async`, `cuda::memcpy_async`, `cp.async`, `CUtensorMap`) |
@@ -57,7 +69,7 @@ crossfire audit samples/cuda/ --ignore CF-LIB-001 --format json --fail-on error
 
 ## GitHub Action (Zero GPU)
 
-Add automated PR annotations and SARIF uploads to any CUDA repository using [.github/actions/audit/action.yml](.github/actions/audit/action.yml):
+Add automated PR annotations and SARIF uploads to any CUDA repository using [.github/actions/audit/action.yml](.github/actions/audit/action.yml) (use `fetch-depth: 0` when auto-detecting changed files so `git diff` does not fail on shallow clones, and pin a release tag or commit SHA rather than `@main`):
 
 ```yaml
 name: CUDA Portability Audit
@@ -71,7 +83,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: VampFay/crossfire-cuda-to-rocm/.github/actions/audit@main
+        with:
+          fetch-depth: 0
+      # Pin a release tag (e.g. @v1.0.0rc1) or full commit SHA in production workflows
+      - uses: VampFay/crossfire-cuda-to-rocm/.github/actions/audit@v1.0.0rc1
         with:
           path: "src/"
           target: "cdna"
@@ -129,7 +144,7 @@ flowchart LR
     G --> C
 ```
 
-- **Ephemeral container sandbox:** `SandboxClient.compile()` and `run()` invoke `docker run --rm` with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=64`, `--user 65534:65534`, and mount only the single job's temporary directory (`/work`). Direct host execution (`compile_direct`/`run_direct`) is disabled unless `ALLOW_UNSAFE_LOCAL_EXEC=true` is explicitly set.
+- **Ephemeral container sandbox:** `SandboxClient.compile()` and `run()` invoke `docker run --rm` with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=64`, `--user 65534:65534`, validate `include_dirs` strictly within permitted sandbox/temp roots, and mount only the single job's temporary directory (`/work`) plus validated read-only `-I` headers. Direct host execution (`compile_direct`/`run_direct`) is disabled unless `ALLOW_UNSAFE_LOCAL_EXEC=true` is explicitly set. Container isolation still shares the Linux host kernel and GPU driver stack (`/dev/kfd`, `/dev/dri`)—see [SECURITY.md](SECURITY.md).
 - **Honest verification levels:** Results carry `VerificationLevel` (`analyzed`, `translated`, `compiled`, `executed`, `test_verified`, `differentially_verified`, `benchmarked`, `blocked`) derived strictly from observed evidence. Stub mode never fabricates `success=True`.
 - **Finite numerical diff:** `SandboxClient.diff()` rejects `bool`, `NaN`, `Inf`, and `-Inf` values as immediate mismatches.
 
@@ -138,7 +153,7 @@ flowchart LR
 ## Project Structure
 
 ```
-backend/app/
+src/crossfire/
 ├── cli.py        # crossfire CLI (audit, port, verify, serve)
 ├── agents/       # LangGraph state machine, budget guards, oscillation escalation
 ├── analyzers/    # Tree-sitter CUDA analyzer + Wave64 AST/SARIF auditor
@@ -147,7 +162,7 @@ backend/app/
 ├── migration/    # hipify adapter, multi-file .cuh DAG planner, CMake/setup.py patcher
 ├── memory/       # SQLite translation cache
 ├── rag/          # ChromaDB ROCm documentation retriever
-├── middleware/   # Basic Auth, bounded Rate Limiter, 1 MiB Request Size Limit
+├── middleware/   # Basic Auth (fail-closed default), bounded Rate Limiter, 1 MiB Size Limit
 ├── routers/      # FastAPI REST & SSE endpoints
 ├── ws/           # Authenticated WebSocket status stream + Redis Pub/Sub bridge
 └── ui/           # Web UI (/ui/)
@@ -164,7 +179,7 @@ samples/baselines/    # Analytical baseline fixtures
 ```bash
 pip install -e ".[dev]"
 ruff check .
-PYTHONPATH=backend FIREWORKS_API_KEY=test ALLOW_STUB_FALLBACK=true ALLOW_STUB_SANDBOX=true pytest backend/tests/ -v
+FIREWORKS_API_KEY=test ALLOW_STUB_FALLBACK=true ALLOW_STUB_SANDBOX=true pytest backend/tests/ -v
 ```
 
 ---

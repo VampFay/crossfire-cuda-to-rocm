@@ -41,7 +41,8 @@ def _clear_app_rate_limit_buckets() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _reset_rate_limits():
+def _reset_rate_limits(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ALLOW_UNAUTHENTICATED_API", "true")
     _clear_app_rate_limit_buckets()
     yield
     _clear_app_rate_limit_buckets()
@@ -127,9 +128,92 @@ class TestRepoClonerHardening:
         assert "-c" in cmd
         idx = cmd.index("-c")
         assert cmd[idx + 1] == "core.symlinks=false"
+        assert "--filter=blob:limit=100k" in cmd
         assert "--" in cmd
         assert captured["kwargs"]["start_new_session"] is True
         assert killed == [(42424, signal.SIGKILL)]
+
+    @pytest.mark.asyncio
+    async def test_clone_repo_enforces_cloned_dir_byte_cap_and_cleans_up(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        assert repo_cloner.MAX_CLONED_DIR_BYTES == 50 * 1024 * 1024
+
+        target_parent = tmp_path / "clones"
+        clone_dir = target_parent / "huge-repo"
+
+        class FakeProc:
+            pid = 51515
+            returncode = 0
+
+            async def communicate(self):
+                clone_dir.mkdir(parents=True, exist_ok=True)
+                (clone_dir / "big_asset.bin").write_bytes(b"x" * 2048)
+                return b"", b""
+
+            async def wait(self):
+                return 0
+
+        async def fake_exec(*cmd, **kwargs):
+            assert "--filter=blob:limit=100k" in cmd
+            return FakeProc()
+
+        monkeypatch.setattr(repo_cloner.asyncio, "create_subprocess_exec", fake_exec)
+
+        with pytest.raises(ValueError, match="MAX_CLONED_DIR_BYTES"):
+            await repo_cloner.clone_repo(
+                "octocat",
+                "huge-repo",
+                target_dir=target_parent,
+                max_cloned_dir_bytes=1024,
+            )
+
+        assert not clone_dir.exists()
+
+    @pytest.mark.asyncio
+    async def test_clone_repo_live_watcher_kills_oversized_in_progress_clone(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        target_parent = tmp_path / "live_clones"
+        clone_dir = target_parent / "streaming-big-repo"
+        killed: list[tuple[int, int]] = []
+        proc_killed = asyncio.Event()
+
+        class StreamingFakeProc:
+            pid = 61616
+            returncode = None
+
+            async def communicate(self):
+                clone_dir.mkdir(parents=True, exist_ok=True)
+                (clone_dir / "oversized.bin").write_bytes(b"y" * 4096)
+                await asyncio.wait_for(proc_killed.wait(), timeout=2.0)
+                self.returncode = -9
+                return b"", b""
+
+            async def wait(self):
+                return -9
+
+        async def fake_exec(*cmd, **kwargs):
+            return StreamingFakeProc()
+
+        def fake_killpg(pid: int, sig: int) -> None:
+            killed.append((pid, sig))
+            proc_killed.set()
+
+        monkeypatch.setattr(repo_cloner.asyncio, "create_subprocess_exec", fake_exec)
+        monkeypatch.setattr(repo_cloner.os, "killpg", fake_killpg)
+
+        with pytest.raises(ValueError, match="MAX_CLONED_DIR_BYTES"):
+            await repo_cloner.clone_repo(
+                "octocat",
+                "streaming-big-repo",
+                target_dir=target_parent,
+                max_cloned_dir_bytes=1024,
+                size_poll_interval=0.01,
+            )
+
+        assert killed == [(61616, signal.SIGKILL)]
+        assert not clone_dir.exists()
 
     def test_find_cuda_files_rejects_bad_patterns_and_skips_symlinks(self, tmp_path: Path) -> None:
         repo_dir = tmp_path / "repo"
@@ -714,3 +798,306 @@ class TestUIHardening:
         assert "escapeHtml(a.hipcc_version" in html
         assert "escapeHtml(d.mismatched_keys" in html
         assert "createTextNode" in html
+
+
+# ============================================================
+# 8. Pre-release hardening: partial auth, repo caps, include_dirs
+# ============================================================
+
+
+class TestPreReleaseHardeningW5:
+    """Verify partial auth fails closed, repo cloner caps hold, and include_dirs are validated."""
+
+    def test_partial_basic_auth_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from crossfire.middleware.basic_auth import (
+            is_basic_auth_enabled,
+            verify_basic_auth_header,
+        )
+
+        # User set without password -> fail closed everywhere
+        monkeypatch.setenv("DEMO_BASIC_AUTH_USER", "only_user")
+        monkeypatch.delenv("DEMO_BASIC_AUTH_PASS", raising=False)
+        assert is_basic_auth_enabled() is True
+        assert verify_basic_auth_header(_basic_header("only_user", "")["Authorization"]) is False
+
+        mini = FastAPI()
+
+        @mini.get("/ping")
+        async def ping():
+            return {"ok": True}
+
+        mini.add_middleware(BasicAuthMiddleware)
+        with pytest.raises(RuntimeError, match="Partial Basic Auth"):
+            TestClient(mini).get("/ping")
+
+        # Password set without user -> also fails closed
+        monkeypatch.delenv("DEMO_BASIC_AUTH_USER", raising=False)
+        monkeypatch.setenv("DEMO_BASIC_AUTH_PASS", "only_pass")
+        assert is_basic_auth_enabled() is True
+        assert verify_basic_auth_header(_basic_header("", "only_pass")["Authorization"]) is False
+        with pytest.raises(RuntimeError, match="Partial Basic Auth"):
+            TestClient(mini).get("/ping")
+
+    def test_allow_stub_sandbox_alone_does_not_bypass_auth(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DEMO_BASIC_AUTH_USER", raising=False)
+        monkeypatch.delenv("DEMO_BASIC_AUTH_PASS", raising=False)
+        monkeypatch.setenv("ALLOW_STUB_SANDBOX", "true")
+        monkeypatch.delenv("ALLOW_UNAUTHENTICATED_API", raising=False)
+
+        mini = FastAPI()
+
+        @mini.get("/health")
+        async def health():
+            return {"ok": True}
+
+        @mini.get("/api/jobs")
+        async def list_jobs():
+            return []
+
+        mini.add_middleware(BasicAuthMiddleware)
+        client = TestClient(mini)
+        assert client.get("/health").status_code == 200
+        # ALLOW_STUB_SANDBOX=true alone must still return 401
+        assert client.get("/api/jobs").status_code == 401
+
+        monkeypatch.setenv("ALLOW_UNAUTHENTICATED_API", "true")
+        assert client.get("/api/jobs").status_code == 200
+
+    def test_repo_cloner_enforces_file_count_and_total_bytes_caps(self, tmp_path: Path) -> None:
+        assert repo_cloner.MAX_REPO_FILES == 200
+        assert repo_cloner.MAX_TOTAL_SOURCE_BYTES == 10 * 1024 * 1024
+
+        repo_dir = tmp_path / "big_repo"
+        repo_dir.mkdir()
+        for idx in range(205):
+            (repo_dir / f"kernel_{idx:03d}.cu").write_text("__global__ void k() {}\n")
+
+        capped = repo_cloner.find_cuda_files(repo_dir, "**/*.cu")
+        assert len(capped) == 200
+
+        byte_repo = tmp_path / "byte_repo"
+        byte_repo.mkdir()
+        for idx in range(5):
+            (byte_repo / f"chunk_{idx}.cu").write_bytes(b"a" * 60)
+
+        byte_capped = repo_cloner.find_cuda_files(byte_repo, "**/*.cu", max_total_bytes=150)
+        assert len(byte_capped) == 2
+        assert sum(p.stat().st_size for p in byte_capped) <= 150
+
+    @pytest.mark.asyncio
+    async def test_sandbox_compile_rejects_arbitrary_and_cross_job_include_dirs(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from crossfire.sandbox.compiler import SandboxClient
+
+        job_a_work = tmp_path / "job_a_work"
+        job_a_work.mkdir()
+        job_a_repo = tmp_path / "job_a_repo"
+        job_a_inc = job_a_repo / "include"
+        job_a_inc.mkdir(parents=True)
+
+        # Sibling directory under /tmp (simulating another job's directory)
+        job_b_inc = tmp_path / "job_b_repo" / "include"
+        job_b_inc.mkdir(parents=True)
+
+        client = SandboxClient(sandbox_workdir=str(job_a_work))
+
+        with pytest.raises(ValueError, match="outside permitted"):
+            await client.compile("__global__ void k() {}", include_dirs=["/etc"])
+
+        with pytest.raises(ValueError, match="does not exist"):
+            await client.compile("__global__ void k() {}", include_dirs=["/nonexistent_cf_dir_999"])
+
+        # Sibling /tmp directory outside job_a_work and allowed_include_roots MUST be rejected
+        with pytest.raises(ValueError, match="outside permitted"):
+            await client.compile(
+                "__global__ void k() {}",
+                include_dirs=[str(job_b_inc)],
+                allowed_include_roots=[str(job_a_repo)],
+            )
+
+        # A file rather than a directory must be rejected
+        not_a_dir = job_a_repo / "header.cuh"
+        not_a_dir.write_text("#pragma once\n")
+        with pytest.raises(ValueError, match="not a directory"):
+            await client.compile(
+                "__global__ void k() {}",
+                include_dirs=[str(not_a_dir)],
+                allowed_include_roots=[str(job_a_repo)],
+            )
+
+        # Symlink inside job_a_repo pointing to sibling job_b or /etc must be rejected
+        escape_link = job_a_repo / "escape_inc"
+        escape_link.symlink_to("/etc")
+        with pytest.raises(ValueError, match="outside permitted"):
+            await client.compile(
+                "__global__ void k() {}",
+                include_dirs=[str(escape_link)],
+                allowed_include_roots=[str(job_a_repo)],
+            )
+
+        # Explicit allowed_include_roots (current job's repo) passes validation cleanly
+        monkeypatch.setenv("ALLOW_STUB_SANDBOX", "true")
+        res = await client.compile(
+            "__global__ void k() {}",
+            include_dirs=[str(job_a_inc)],
+            allowed_include_roots=[str(job_a_repo)],
+        )
+        assert res.success is False
+        assert "STUB MODE" in (res.errors or "")
+
+        # Directory inside client.sandbox_workdir also passes validation cleanly
+        work_inc = job_a_work / "headers"
+        work_inc.mkdir()
+        res2 = await client.compile(
+            "__global__ void k() {}",
+            include_dirs=[str(work_inc)],
+        )
+        assert res2.success is False
+        assert "STUB MODE" in (res2.errors or "")
+
+    def test_translate_repo_rq_enqueue_snapshots_headers_and_translate_task_forwards_roots(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import sys
+
+        from crossfire.config import settings
+        from crossfire.jobs import translate_task as task_mod
+        from crossfire.schemas import TranslationResult as TResult
+
+        sandbox_work = tmp_path / "sandbox_work"
+        sandbox_work.mkdir()
+        monkeypatch.setattr(settings, "sandbox_workdir", str(sandbox_work))
+
+        temp_parent = tmp_path / "crossfire_repo_rq123"
+        clone_dir = temp_parent / "proj"
+        inc_dir = clone_dir / "include"
+        inc_dir.mkdir(parents=True)
+        (inc_dir / "helper.cuh").write_text("__device__ int add1(int x) { return x + 1; }\n")
+        (clone_dir / "a.cu").write_text('#include "include/helper.cuh"\n__global__ void a() {}\n')
+        (clone_dir / "b.cu").write_text('#include "include/helper.cuh"\n__global__ void b() {}\n')
+
+        async def fake_fetch(repo_url: str, file_pattern: str = "**/*.cu") -> dict:
+            return {
+                "owner": "octocat",
+                "repo": "proj",
+                "clone_path": str(clone_dir),
+                "file_count": 2,
+                "files": [
+                    {
+                        "path": "a.cu",
+                        "filename": "a.cu",
+                        "size_bytes": 40,
+                        "source": (clone_dir / "a.cu").read_text(),
+                    },
+                    {
+                        "path": "b.cu",
+                        "filename": "b.cu",
+                        "size_bytes": 40,
+                        "source": (clone_dir / "b.cu").read_text(),
+                    },
+                ],
+            }
+
+        kv: dict[str, int] = {}
+
+        class FakeRedisConn:
+            def ping(self) -> bool:
+                return True
+
+            def set(self, key: str, value: int, ex: int | None = None) -> None:
+                kv[key] = int(value)
+
+            def decr(self, key: str) -> int:
+                kv[key] = kv.get(key, 0) - 1
+                return kv[key]
+
+            def decrby(self, key: str, amount: int) -> int:
+                kv[key] = kv.get(key, 0) - amount
+                return kv[key]
+
+            def delete(self, key: str) -> int:
+                return 1 if kv.pop(key, None) is not None else 0
+
+        enqueued_calls: list[dict] = []
+
+        class FakeQueue:
+            def __init__(self, name: str, connection=None) -> None:
+                self.name = name
+
+            def enqueue(self, fn, **kwargs) -> None:
+                enqueued_calls.append({"fn": fn, **kwargs})
+
+        fake_redis_conn = FakeRedisConn()
+        monkeypatch.setattr(repo_cloner, "fetch_repo_contents", fake_fetch)
+        monkeypatch.setitem(
+            sys.modules,
+            "redis",
+            SimpleNamespace(Redis=SimpleNamespace(from_url=lambda *a, **kw: fake_redis_conn)),
+        )
+        monkeypatch.setitem(sys.modules, "rq", SimpleNamespace(Queue=FakeQueue))
+
+        resp = TestClient(app).post(
+            "/api/translate-repo",
+            json={"repo_url": "octocat/proj", "file_pattern": "**/*.cu"},
+        )
+        assert resp.status_code == 200
+        assert not temp_parent.exists()  # original cloned repo cleaned up in finally
+        assert len(enqueued_calls) == 2
+
+        snap_dir = enqueued_calls[0]["snapshot_dir"]
+        assert snap_dir and Path(snap_dir).is_dir()
+        assert Path(snap_dir).parent == sandbox_work
+        assert (Path(snap_dir) / "include" / "helper.cuh").is_file()
+        assert not (Path(snap_dir) / "a.cu").exists()
+        for call in enqueued_calls:
+            assert call["include_dirs"] == [snap_dir]
+            assert call["allowed_include_roots"] == [snap_dir]
+
+        forwarded_calls: list[dict] = []
+
+        async def fake_run_agent(**kwargs):
+            forwarded_calls.append(kwargs)
+            return TResult(
+                job_id=kwargs["job_id"],
+                status=JobStatus.DONE,
+                cuda_source=kwargs["cuda_source"],
+                translated_code="__global__ void ok() {}",
+            )
+
+        monkeypatch.setattr(task_mod, "run_agent", fake_run_agent)
+        monkeypatch.setattr(
+            task_mod,
+            "get_job_store",
+            lambda: SimpleNamespace(set=lambda jid, res: None),
+        )
+
+        # First worker finishes: snapshot_dir remains alive for the second worker
+        task_mod.translate_task(
+            job_id=enqueued_calls[0]["job_id"],
+            cuda_source=enqueued_calls[0]["cuda_source"],
+            filename=enqueued_calls[0]["filename"],
+            include_dirs=enqueued_calls[0]["include_dirs"],
+            allowed_include_roots=enqueued_calls[0]["allowed_include_roots"],
+            snapshot_dir=enqueued_calls[0]["snapshot_dir"],
+            batch_id=enqueued_calls[0]["batch_id"],
+        )
+        assert Path(snap_dir).exists()
+
+        # Second (last) worker finishes: snapshot_dir is cleaned up
+        task_mod.translate_task(
+            job_id=enqueued_calls[1]["job_id"],
+            cuda_source=enqueued_calls[1]["cuda_source"],
+            filename=enqueued_calls[1]["filename"],
+            include_dirs=enqueued_calls[1]["include_dirs"],
+            allowed_include_roots=enqueued_calls[1]["allowed_include_roots"],
+            snapshot_dir=enqueued_calls[1]["snapshot_dir"],
+            batch_id=enqueued_calls[1]["batch_id"],
+        )
+        assert not Path(snap_dir).exists()
+        assert len(forwarded_calls) == 2
+        for fwd in forwarded_calls:
+            assert fwd["include_dirs"] == [snap_dir]
+            assert fwd["allowed_include_roots"] == [snap_dir]

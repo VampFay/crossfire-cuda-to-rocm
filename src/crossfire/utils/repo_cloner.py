@@ -6,6 +6,7 @@ Used by the /translate-repo endpoint to handle multi-file CUDA codebases.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import shutil
@@ -16,6 +17,10 @@ from pathlib import Path
 from loguru import logger
 
 _SAFE_GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+MAX_REPO_FILES = 200
+MAX_TOTAL_SOURCE_BYTES = 10 * 1024 * 1024  # 10 MiB
+MAX_CLONED_DIR_BYTES = 50 * 1024 * 1024  # 50 MiB
+CLONE_SIZE_POLL_INTERVAL = 0.25
 
 
 def _validate_github_segment(value: str, label: str) -> str:
@@ -62,13 +67,44 @@ def parse_github_url(url: str) -> tuple[str, str]:
     raise ValueError(f"Invalid GitHub URL: {url}")
 
 
+def _get_directory_size_bytes(directory: Path) -> int:
+    """Compute total regular-file byte size under ``directory`` without following symlinks."""
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(directory, followlinks=False):
+        for fname in filenames:
+            fp = Path(dirpath) / fname
+            if fp.is_symlink():
+                continue
+            try:
+                total += fp.lstat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _enforce_cloned_dir_limit(
+    clone_path: Path, max_bytes: int = MAX_CLONED_DIR_BYTES
+) -> int:
+    """Verify total cloned directory size stays within ``max_bytes``; cleanup immediately on breach."""
+    total_bytes = _get_directory_size_bytes(clone_path)
+    if total_bytes > max_bytes:
+        cleanup_repo(clone_path)
+        raise ValueError(
+            f"Cloned repository size ({total_bytes} bytes) exceeds "
+            f"MAX_CLONED_DIR_BYTES ({max_bytes} bytes)."
+        )
+    return total_bytes
+
+
 async def clone_repo(
     owner: str,
     repo: str,
     target_dir: Path | None = None,
     depth: int = 1,
+    max_cloned_dir_bytes: int = MAX_CLONED_DIR_BYTES,
+    size_poll_interval: float = CLONE_SIZE_POLL_INTERVAL,
 ) -> Path:
-    """Clone a GitHub repo (shallow clone)."""
+    """Clone a GitHub repo (shallow clone with blob size filter and live size guard)."""
     owner = _validate_github_segment(owner, "owner")
     repo = _validate_github_segment(repo, "repo")
 
@@ -91,6 +127,7 @@ async def clone_repo(
         "core.symlinks=false",
         "--depth",
         str(depth),
+        "--filter=blob:limit=100k",
         "--",
         clone_url,
         str(clone_path),
@@ -104,6 +141,22 @@ async def clone_repo(
             start_new_session=True,
         )
 
+        size_breached: list[int] = []
+
+        async def _watch_clone_size() -> None:
+            while True:
+                if clone_path.exists():
+                    current_bytes = await asyncio.to_thread(_get_directory_size_bytes, clone_path)
+                    if current_bytes > max_cloned_dir_bytes:
+                        size_breached.append(current_bytes)
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        return
+                await asyncio.sleep(size_poll_interval)
+
+        watcher_task = asyncio.create_task(_watch_clone_size())
         try:
             _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
         except TimeoutError as exc:
@@ -113,11 +166,23 @@ async def clone_repo(
                 pass
             await proc.wait()
             raise RuntimeError("Git clone timed out") from exc
+        finally:
+            watcher_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher_task
+
+        if size_breached:
+            cleanup_repo(clone_path)
+            raise ValueError(
+                f"Cloned repository size ({size_breached[0]} bytes) exceeds "
+                f"MAX_CLONED_DIR_BYTES ({max_cloned_dir_bytes} bytes)."
+            )
 
         if proc.returncode != 0:
             error_msg = stderr.decode(errors="replace")
             raise RuntimeError(f"Git clone failed: {error_msg}")
 
+        _enforce_cloned_dir_limit(clone_path, max_bytes=max_cloned_dir_bytes)
         return clone_path
     except BaseException:
         if created_temp:
@@ -129,8 +194,10 @@ def find_cuda_files(
     repo_path: Path,
     pattern: str = "**/*.cu",
     exclude_dirs: set | None = None,
+    max_files: int = MAX_REPO_FILES,
+    max_total_bytes: int = MAX_TOTAL_SOURCE_BYTES,
 ) -> list[Path]:
-    """Find all CUDA files in a repo."""
+    """Find CUDA files in a repo, bounded by file count and total source bytes."""
     _validate_file_pattern(pattern)
 
     if exclude_dirs is None:
@@ -138,7 +205,8 @@ def find_cuda_files(
 
     repo_path = Path(repo_path)
     repo_root = repo_path.resolve()
-    files = []
+    files: list[Path] = []
+    total_bytes = 0
 
     for f in repo_path.glob(pattern):
         if f.is_symlink():
@@ -157,9 +225,22 @@ def find_cuda_files(
             continue
         if not f.is_file():
             continue
-        if f.stat().st_size > 100_000:
+        try:
+            file_size = f.stat().st_size
+        except OSError:
             continue
+        if file_size > 100_000:
+            continue
+        if len(files) >= max_files:
+            logger.warning(f"Repo enumeration reached MAX_REPO_FILES ({max_files}); stopping.")
+            break
+        if total_bytes + file_size > max_total_bytes:
+            logger.warning(
+                f"Repo enumeration reached MAX_TOTAL_SOURCE_BYTES ({max_total_bytes}); stopping."
+            )
+            break
         files.append(f)
+        total_bytes += file_size
 
     return sorted(files)
 
@@ -178,18 +259,29 @@ async def fetch_repo_contents(
     owner, repo = parse_github_url(repo_url)
     clone_path = await clone_repo(owner, repo)
     try:
+        _enforce_cloned_dir_limit(clone_path)
         cuda_files = find_cuda_files(clone_path, file_pattern)
 
         files_data = []
+        total_bytes = 0
         for f in cuda_files:
+            if len(files_data) >= MAX_REPO_FILES:
+                break
             try:
+                file_size = f.stat().st_size
+                if total_bytes + file_size > MAX_TOTAL_SOURCE_BYTES:
+                    logger.warning(
+                        f"Repo source bytes cap ({MAX_TOTAL_SOURCE_BYTES}) reached; truncating."
+                    )
+                    break
                 source = f.read_text(errors="replace")
                 files_data.append({
                     "path": str(f.relative_to(clone_path)),
                     "filename": f.name,
-                    "size_bytes": f.stat().st_size,
+                    "size_bytes": file_size,
                     "source": source,
                 })
+                total_bytes += file_size
             except OSError as e:
                 logger.warning(f"Failed to read {f}: {e}")
 
