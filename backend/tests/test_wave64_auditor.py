@@ -509,6 +509,16 @@ class TestFalsePositiveElimination:
         assert len([f for f in findings if f.rule_id == "CF-W64-003"]) == 1
         assert len([f for f in findings if f.rule_id == "CF-WMMA-001"]) == 1
 
+    def test_fp_cutlass_mma_header_and_string_literal_symbols_not_flagged(self):
+        src = (
+            '#include "cutlass/arch/mma.h"\n'
+            "__global__ void log_msg() {\n"
+            '    const char* s = "Uses TF32 and __nv_fp8_e4m3 in prose";\n'
+            "    (void)s;\n"
+            "}\n"
+        )
+        assert audit_source(src, "cutlass_example.cu", target="cdna") == []
+
 
 # ============================================================
 # Wave 4 Rule Precision Tests

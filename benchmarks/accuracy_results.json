@@ -1,0 +1,701 @@
+{
+  "generated_at": "2026-12-18T14:15:19.926939+00:00",
+  "total_cases": 48,
+  "positive_cases": 33,
+  "negative_control_cases": 15,
+  "rules_covered": 16,
+  "exact_case_matches": 48,
+  "runtime_ms": 38.55,
+  "summary": {
+    "tp": 34,
+    "fp": 0,
+    "fn": 0,
+    "tn": 734,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "fpr": 0.0
+  },
+  "per_rule": {
+    "CF-W64-001": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "tn": 45,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-W64-002": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-W64-003": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-W64-004": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-W64-005": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-W64-006": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-W64-007": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-CDNA-001": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-ARCH-001": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-FP8-001": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-ROCM-001": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-ATTR-001": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-PTX-001": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "tn": 45,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-WMMA-001": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-CG-001": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "CF-LIB-001": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    }
+  },
+  "cases": [
+    {
+      "case_id": "w64_001_define_macro_cdna",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-001"
+      ],
+      "predicted": [
+        "CF-W64-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_001_lane_bitmask_mod_shift",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-001"
+      ],
+      "predicted": [
+        "CF-W64-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_001_shared_warp_buffer_and_div32",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-001"
+      ],
+      "predicted": [
+        "CF-W64-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_002_shfl_down_0xffffffff",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-002"
+      ],
+      "predicted": [
+        "CF-W64-002"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_002_tilde_0u_and_uint_max",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-002"
+      ],
+      "predicted": [
+        "CF-W64-002"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_003_uint32_ballot_sync",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-003"
+      ],
+      "predicted": [
+        "CF-W64-003"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_003_unsigned_unmasked_ballot_and_activemask",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-003"
+      ],
+      "predicted": [
+        "CF-W64-003"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_004_for_offset_16_halving",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-004"
+      ],
+      "predicted": [
+        "CF-W64-004"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_004_unrolled_shfl_xor_16",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-004"
+      ],
+      "predicted": [
+        "CF-W64-004"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_005_popc_on_unmasked_ballot",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-005"
+      ],
+      "predicted": [
+        "CF-W64-005"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_005_ffs_clz_brev_on_ballot_var",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-005"
+      ],
+      "predicted": [
+        "CF-W64-005"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_006_1u_shl_lane",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-006"
+      ],
+      "predicted": [
+        "CF-W64-006"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_006_explicit_uint32_cast_shift",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-006"
+      ],
+      "predicted": [
+        "CF-W64-006"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_007_partial_syncwarp_cdna",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-W64-007"
+      ],
+      "predicted": [
+        "CF-W64-007"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "w64_007_partial_syncwarp_rdna",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-W64-007"
+      ],
+      "predicted": [
+        "CF-W64-007"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "cdna_001_tex2d_cdna",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-CDNA-001"
+      ],
+      "predicted": [
+        "CF-CDNA-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "cdna_001_surf2d_and_tex1dfetch_cdna",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-CDNA-001"
+      ],
+      "predicted": [
+        "CF-CDNA-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "arch_001_memcpy_async_and_tensor_map",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-ARCH-001"
+      ],
+      "predicted": [
+        "CF-ARCH-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "arch_001_cutensor_encode_host",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-ARCH-001"
+      ],
+      "predicted": [
+        "CF-ARCH-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "fp8_001_cuda_fp8_header_and_types",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-FP8-001"
+      ],
+      "predicted": [
+        "CF-FP8-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "fp8_001_nv_cvt_float_to_fp8",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-FP8-001"
+      ],
+      "predicted": [
+        "CF-FP8-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "rocm_001_wavefront_size_macro",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-ROCM-001"
+      ],
+      "predicted": [
+        "CF-ROCM-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "rocm_001_wavefront_size_rdna",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-ROCM-001"
+      ],
+      "predicted": [
+        "CF-ROCM-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "attr_001_two_arg_launch_bounds_cdna",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-ATTR-001"
+      ],
+      "predicted": [
+        "CF-ATTR-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "attr_001_two_arg_launch_bounds_rdna",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-ATTR-001"
+      ],
+      "predicted": [
+        "CF-ATTR-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "ptx_001_mov_laneid_cdna",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-PTX-001"
+      ],
+      "predicted": [
+        "CF-PTX-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "ptx_001_bar_sync_rdna",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-PTX-001"
+      ],
+      "predicted": [
+        "CF-PTX-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "wmma_001_header_and_namespace",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-WMMA-001"
+      ],
+      "predicted": [
+        "CF-WMMA-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "wmma_001_mma_sync_ptx",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-PTX-001",
+        "CF-WMMA-001"
+      ],
+      "predicted": [
+        "CF-PTX-001",
+        "CF-WMMA-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "cg_001_tiled_partition_32_and_16",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-CG-001"
+      ],
+      "predicted": [
+        "CF-CG-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "cg_001_tiled_partition_8_rdna",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-CG-001"
+      ],
+      "predicted": [
+        "CF-CG-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "lib_001_cudnn_cublaslt_nccl",
+      "category": "positive",
+      "target": "cdna",
+      "expected": [
+        "CF-LIB-001"
+      ],
+      "predicted": [
+        "CF-LIB-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "lib_001_cmake_nvcc_flags",
+      "category": "positive",
+      "target": "rdna",
+      "expected": [
+        "CF-LIB-001"
+      ],
+      "predicted": [
+        "CF-LIB-001"
+      ],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_valid_wave32_under_rdna_target",
+      "category": "negative_control",
+      "target": "rdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_texture_under_rdna_target",
+      "category": "negative_control",
+      "target": "rdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_dual_platform_hip_platform_amd_guard",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_dual_platform_ggml_use_hip_guard",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_host_bitmath_32",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_device_non_warp_bitmath",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_warp_size_runtime_guarded_ternary",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_64bit_masks_and_warpSize_reduce",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_64bit_popcll_ballot_and_1ull_shift",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_amdgpu_inline_asm_v_dot2",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_custom_mask_typedef_shift",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_comments_and_strings_ignored",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_portable_hip_apis_and_syncwarp",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_inline_crossfire_ignore",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    },
+    {
+      "case_id": "neg_cmake_commented_nvcc_flags",
+      "category": "negative_control",
+      "target": "cdna",
+      "expected": [],
+      "predicted": [],
+      "exact_match": true
+    }
+  ]
+}

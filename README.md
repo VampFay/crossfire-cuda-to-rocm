@@ -19,6 +19,18 @@ Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 st
 
 ---
 
+## Benchmarks & Static Precision
+
+See the full reproducible report in [benchmarks/BENCHMARKS.md](benchmarks/BENCHMARKS.md).
+
+| Benchmark Suite | Scope | Verified Result |
+|---|---|---|
+| **Labeled Ground-Truth Accuracy Corpus** (`run_accuracy_benchmark.py`) | 48 self-contained CUDA/C++ cases (33 positive, 15 negative controls) across all 16 rules (`cdna` & `rdna`) | **Precision `1.0000`**, **Recall `1.0000`**, **F1 `1.0000`**, **FPR `0.0000`** (`34 TP`, `0 FP`, `0 FN`, `734 TN`) |
+| **10-Repo OSS CUDA Sweep** (`run_oss_benchmark.py`) | `llama.cpp`, `flash-attention`, `bitsandbytes`, `faiss`, `vllm`, `xformers`, `pytorch/vision`, `cutlass`, `cupy`, `whisper.cpp` (**1,785 files**, **520,544 LOC**) | **1,391 findings** (`--target cdna`, `34.17s`) / **826 findings** (`--target rdna`, `33.23s`) |
+| **ROCm Hardware Execution** (`run_hardware_validation.py`) | 23 samples in `samples/cuda/` (`hipcc` + `rocminfo` + `crossfire verify`) | Pending live MI300X (`gfx942`) / RX 7900 XTX (`gfx1100`) run |
+
+---
+
 ## 10-Second Quick Start (Zero GPU / Zero API Keys)
 
 Audit any CUDA codebase on a laptop or CI runner for Wave64 traps, inline PTX, Tensor Core intrinsics, and library portability gaps:
