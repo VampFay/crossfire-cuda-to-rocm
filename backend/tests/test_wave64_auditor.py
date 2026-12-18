@@ -11,6 +11,8 @@ from crossfire.analyzers.wave64_auditor import (
     AuditFinding,
     audit_path,
     audit_source,
+    filter_against_baseline,
+    finding_fingerprint,
     format_json,
     format_sarif,
     format_terminal,
@@ -519,6 +521,49 @@ class TestFalsePositiveElimination:
         )
         assert audit_source(src, "cutlass_example.cu", target="cdna") == []
 
+    def test_fp_project_hip_guards_alias_defines_cdna_branch_and_rocm_version_guard(self):
+        bnb_style = (
+            "#if BNB_HIP\n"
+            "#if defined(__GFX9__)\n"
+            "#define BNB_WARP_SIZE 64\n"
+            "#else\n"
+            "#define BNB_WARP_SIZE 32\n"
+            "#endif\n"
+            "#include <hipblaslt/hipblaslt.h>\n"
+            "#else\n"
+            "#define BNB_WARP_SIZE 32\n"
+            "#include <cublasLt.h>\n"
+            "#include <mma.h>\n"
+            "__device__ void f(float v) { for (int o = 16; o > 0; o >>= 1) v += __shfl_down_sync(0xffffffff, v, o); }\n"
+            "#endif\n"
+        )
+        assert audit_source(bnb_style, "bnb_guard.cuh", target="cdna") == []
+
+        faiss_style = (
+            "#ifdef USE_AMD_ROCM\n"
+            "#if ROCM_VERSION_MAJOR < 7\n"
+            "#if __AMDGCN_WAVEFRONT_SIZE == 32u\n"
+            "constexpr int kWarpSize = 32;\n"
+            "#else\n"
+            "constexpr int kWarpSize = 64;\n"
+            "#endif\n"
+            "#else\n"
+            "constexpr __device__ int kWarpSize = 64;\n"
+            "#endif\n"
+            "#else\n"
+            '__device__ void ptx_load(uint8_t* p) { unsigned r; asm("ld.global.cs.u8 %0, [%1];" : "=r"(r) : "l"(p)); }\n'
+            "#endif\n"
+        )
+        assert audit_source(faiss_style, "faiss_guard.cuh", target="cdna") == []
+
+        alias_style = (
+            "#if BUILD_HIP\n"
+            "#define cublasLtHandle_t hipblasLtHandle_t\n"
+            "#endif\n"
+            "int run(cublasLtHandle_t handle) { return handle != nullptr; }\n"
+        )
+        assert [f for f in audit_source(alias_style, "py_iface.cpp", target="cdna") if f.rule_id == "CF-LIB-001"] == []
+
 
 # ============================================================
 # Wave 4 Rule Precision Tests
@@ -821,4 +866,75 @@ class TestAuditConfigAndLightweightImport:
             timeout=15,
         )
         assert proc.returncode == 0, f"stderr={proc.stderr!r} stdout={proc.stdout!r}"
+
+
+class TestBaselineDebtGating:
+    def test_finding_fingerprint_ignores_line_shifts_and_whitespace(self, tmp_path):
+        f_base = AuditFinding(
+            rule_id="CF-W64-001",
+            severity="error",
+            file=str((tmp_path / "src" / "kernel.cu").resolve()),
+            line=10,
+            column=5,
+            snippet="  int   lane  =  threadIdx.x  &  31;  ",
+            message="msg",
+            suggestion="sug",
+        )
+        f_shifted = AuditFinding(
+            rule_id="CF-W64-001",
+            severity="error",
+            file="src/kernel.cu",
+            line=15,
+            column=9,
+            snippet="int lane = threadIdx.x & 31;",
+            message="msg",
+            suggestion="sug",
+        )
+        assert finding_fingerprint(f_base, base_dir=tmp_path) == finding_fingerprint(
+            f_shifted, base_dir=tmp_path
+        )
+
+    def test_filter_against_baseline_suppresses_shifted_lines_keeps_new_debt(self, tmp_path):
+        src_dir = tmp_path / "src"
+        src_dir.mkdir()
+        kfile = src_dir / "reduce.cu"
+        kfile.write_text(
+            "__global__ void r(int* o) {\n"
+            "    int lane = threadIdx.x & 31;\n"
+            "    o[0] = lane;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        baseline_findings = audit_path(tmp_path, target="cdna")
+        baseline_json = tmp_path / "baseline.json"
+        baseline_json.write_text(format_json(baseline_findings), encoding="utf-8")
+
+        # Shift existing line down by 5 lines -> should still be suppressed
+        kfile.write_text(
+            "\n\n\n\n\n"
+            "__global__ void r(int* o) {\n"
+            "    int lane = threadIdx.x & 31;\n"
+            "    o[0] = lane;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        shifted_findings = audit_path(tmp_path, target="cdna")
+        assert len(shifted_findings) == len(baseline_findings)
+        assert filter_against_baseline(shifted_findings, baseline_json, base_dir=tmp_path) == []
+
+        # Introduce a new portability issue -> only new finding remains
+        kfile.write_text(
+            "\n\n\n\n\n"
+            "__global__ void r(int* o) {\n"
+            "    int lane = threadIdx.x & 31;\n"
+            "    unsigned m = __ballot_sync(0xFFFFFFFF, lane > 0);\n"
+            "    o[0] = lane + (int)m;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        new_findings = audit_path(tmp_path, target="cdna")
+        remaining = filter_against_baseline(new_findings, baseline_json, base_dir=tmp_path)
+        assert remaining
+        assert any(f.rule_id in ("CF-W64-002", "CF-W64-003") for f in remaining)
+        assert all(f.line != 7 for f in remaining)
 
