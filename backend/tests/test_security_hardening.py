@@ -771,6 +771,26 @@ class TestMemoryStoreHardening:
         assert s1["total_tokens_saved"] == 700
         assert s1["total_cost_saved_usd"] == pytest.approx(1.75)
 
+    def test_default_db_path_uses_cache_or_env_and_never_site_packages(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from crossfire.config import settings
+        from crossfire.memory.store import default_translation_memory_path
+
+        monkeypatch.delenv("CROSSFIRE_DATA_DIR", raising=False)
+        monkeypatch.setattr(settings, "crossfire_data_dir", "")
+
+        default_path = default_translation_memory_path()
+        assert "site-packages" not in default_path.parts
+        assert default_path == Path.home() / ".cache" / "crossfire" / "translation_memory.db"
+
+        override_dir = tmp_path / "nested_cache" / "crossfire_data"
+        monkeypatch.setenv("CROSSFIRE_DATA_DIR", str(override_dir))
+        mem = TranslationMemory()
+        assert Path(mem.db_path) == override_dir / "translation_memory.db"
+        assert Path(mem.db_path).exists()
+        assert "site-packages" not in Path(mem.db_path).parts
+
 
 # ============================================================
 # 7. UI XSS & stats wiring regression checks
