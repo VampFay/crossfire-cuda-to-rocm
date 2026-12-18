@@ -170,6 +170,51 @@ class TestRepoClonerHardening:
 
         assert not clone_dir.exists()
 
+    @pytest.mark.asyncio
+    async def test_clone_repo_live_watcher_kills_oversized_in_progress_clone(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        target_parent = tmp_path / "live_clones"
+        clone_dir = target_parent / "streaming-big-repo"
+        killed: list[tuple[int, int]] = []
+        proc_killed = asyncio.Event()
+
+        class StreamingFakeProc:
+            pid = 61616
+            returncode = None
+
+            async def communicate(self):
+                clone_dir.mkdir(parents=True, exist_ok=True)
+                (clone_dir / "oversized.bin").write_bytes(b"y" * 4096)
+                await asyncio.wait_for(proc_killed.wait(), timeout=2.0)
+                self.returncode = -9
+                return b"", b""
+
+            async def wait(self):
+                return -9
+
+        async def fake_exec(*cmd, **kwargs):
+            return StreamingFakeProc()
+
+        def fake_killpg(pid: int, sig: int) -> None:
+            killed.append((pid, sig))
+            proc_killed.set()
+
+        monkeypatch.setattr(repo_cloner.asyncio, "create_subprocess_exec", fake_exec)
+        monkeypatch.setattr(repo_cloner.os, "killpg", fake_killpg)
+
+        with pytest.raises(ValueError, match="MAX_CLONED_DIR_BYTES"):
+            await repo_cloner.clone_repo(
+                "octocat",
+                "streaming-big-repo",
+                target_dir=target_parent,
+                max_cloned_dir_bytes=1024,
+                size_poll_interval=0.01,
+            )
+
+        assert killed == [(61616, signal.SIGKILL)]
+        assert not clone_dir.exists()
+
     def test_find_cuda_files_rejects_bad_patterns_and_skips_symlinks(self, tmp_path: Path) -> None:
         repo_dir = tmp_path / "repo"
         repo_dir.mkdir()
@@ -912,3 +957,147 @@ class TestPreReleaseHardeningW5:
         )
         assert res2.success is False
         assert "STUB MODE" in (res2.errors or "")
+
+    def test_translate_repo_rq_enqueue_snapshots_headers_and_translate_task_forwards_roots(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import sys
+
+        from crossfire.config import settings
+        from crossfire.jobs import translate_task as task_mod
+        from crossfire.schemas import TranslationResult as TResult
+
+        sandbox_work = tmp_path / "sandbox_work"
+        sandbox_work.mkdir()
+        monkeypatch.setattr(settings, "sandbox_workdir", str(sandbox_work))
+
+        temp_parent = tmp_path / "crossfire_repo_rq123"
+        clone_dir = temp_parent / "proj"
+        inc_dir = clone_dir / "include"
+        inc_dir.mkdir(parents=True)
+        (inc_dir / "helper.cuh").write_text("__device__ int add1(int x) { return x + 1; }\n")
+        (clone_dir / "a.cu").write_text('#include "include/helper.cuh"\n__global__ void a() {}\n')
+        (clone_dir / "b.cu").write_text('#include "include/helper.cuh"\n__global__ void b() {}\n')
+
+        async def fake_fetch(repo_url: str, file_pattern: str = "**/*.cu") -> dict:
+            return {
+                "owner": "octocat",
+                "repo": "proj",
+                "clone_path": str(clone_dir),
+                "file_count": 2,
+                "files": [
+                    {
+                        "path": "a.cu",
+                        "filename": "a.cu",
+                        "size_bytes": 40,
+                        "source": (clone_dir / "a.cu").read_text(),
+                    },
+                    {
+                        "path": "b.cu",
+                        "filename": "b.cu",
+                        "size_bytes": 40,
+                        "source": (clone_dir / "b.cu").read_text(),
+                    },
+                ],
+            }
+
+        kv: dict[str, int] = {}
+
+        class FakeRedisConn:
+            def ping(self) -> bool:
+                return True
+
+            def set(self, key: str, value: int, ex: int | None = None) -> None:
+                kv[key] = int(value)
+
+            def decr(self, key: str) -> int:
+                kv[key] = kv.get(key, 0) - 1
+                return kv[key]
+
+            def decrby(self, key: str, amount: int) -> int:
+                kv[key] = kv.get(key, 0) - amount
+                return kv[key]
+
+            def delete(self, key: str) -> int:
+                return 1 if kv.pop(key, None) is not None else 0
+
+        enqueued_calls: list[dict] = []
+
+        class FakeQueue:
+            def __init__(self, name: str, connection=None) -> None:
+                self.name = name
+
+            def enqueue(self, fn, **kwargs) -> None:
+                enqueued_calls.append({"fn": fn, **kwargs})
+
+        fake_redis_conn = FakeRedisConn()
+        monkeypatch.setattr(repo_cloner, "fetch_repo_contents", fake_fetch)
+        monkeypatch.setitem(
+            sys.modules,
+            "redis",
+            SimpleNamespace(Redis=SimpleNamespace(from_url=lambda *a, **kw: fake_redis_conn)),
+        )
+        monkeypatch.setitem(sys.modules, "rq", SimpleNamespace(Queue=FakeQueue))
+
+        resp = TestClient(app).post(
+            "/api/translate-repo",
+            json={"repo_url": "octocat/proj", "file_pattern": "**/*.cu"},
+        )
+        assert resp.status_code == 200
+        assert not temp_parent.exists()  # original cloned repo cleaned up in finally
+        assert len(enqueued_calls) == 2
+
+        snap_dir = enqueued_calls[0]["snapshot_dir"]
+        assert snap_dir and Path(snap_dir).is_dir()
+        assert Path(snap_dir).parent == sandbox_work
+        assert (Path(snap_dir) / "include" / "helper.cuh").is_file()
+        assert not (Path(snap_dir) / "a.cu").exists()
+        for call in enqueued_calls:
+            assert call["include_dirs"] == [snap_dir]
+            assert call["allowed_include_roots"] == [snap_dir]
+
+        forwarded_calls: list[dict] = []
+
+        async def fake_run_agent(**kwargs):
+            forwarded_calls.append(kwargs)
+            return TResult(
+                job_id=kwargs["job_id"],
+                status=JobStatus.DONE,
+                cuda_source=kwargs["cuda_source"],
+                translated_code="__global__ void ok() {}",
+            )
+
+        monkeypatch.setattr(task_mod, "run_agent", fake_run_agent)
+        monkeypatch.setattr(
+            task_mod,
+            "get_job_store",
+            lambda: SimpleNamespace(set=lambda jid, res: None),
+        )
+
+        # First worker finishes: snapshot_dir remains alive for the second worker
+        task_mod.translate_task(
+            job_id=enqueued_calls[0]["job_id"],
+            cuda_source=enqueued_calls[0]["cuda_source"],
+            filename=enqueued_calls[0]["filename"],
+            include_dirs=enqueued_calls[0]["include_dirs"],
+            allowed_include_roots=enqueued_calls[0]["allowed_include_roots"],
+            snapshot_dir=enqueued_calls[0]["snapshot_dir"],
+            batch_id=enqueued_calls[0]["batch_id"],
+        )
+        assert Path(snap_dir).exists()
+
+        # Second (last) worker finishes: snapshot_dir is cleaned up
+        task_mod.translate_task(
+            job_id=enqueued_calls[1]["job_id"],
+            cuda_source=enqueued_calls[1]["cuda_source"],
+            filename=enqueued_calls[1]["filename"],
+            include_dirs=enqueued_calls[1]["include_dirs"],
+            allowed_include_roots=enqueued_calls[1]["allowed_include_roots"],
+            snapshot_dir=enqueued_calls[1]["snapshot_dir"],
+            batch_id=enqueued_calls[1]["batch_id"],
+        )
+        assert not Path(snap_dir).exists()
+        assert len(forwarded_calls) == 2
+        for fwd in forwarded_calls:
+            assert fwd["include_dirs"] == [snap_dir]
+            assert fwd["allowed_include_roots"] == [snap_dir]
