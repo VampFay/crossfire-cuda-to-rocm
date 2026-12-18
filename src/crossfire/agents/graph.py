@@ -30,6 +30,7 @@ from crossfire.agents.nodes import (
     compile_node,
     debug_node,
     diff_node,
+    is_sandbox_unavailable_error,
     run_node,
     translate_node,
 )
@@ -63,6 +64,31 @@ def should_run_after_compile(state: AgentState) -> str:
 
     if state.get("status") == "failed" or state.get("error"):
         logger.warning(f"[{state['job_id']}] Stopping after compile: {state.get('error')}")
+        return END
+
+    compile_errors = compile_result.get("errors") if compile_result else None
+    if is_sandbox_unavailable_error(compile_errors):
+        strategy_raw = state.get("migration_strategy")
+        strategy_val = (
+            strategy_raw.value
+            if hasattr(strategy_raw, "value")
+            else str(strategy_raw or "")
+        )
+        # Allow at most 1 LLM translation pass if iteration 1 only ran mechanical HIPIFY.
+        if (
+            state.get("iteration", 0) == 1
+            and strategy_val == MigrationStrategy.MECHANICAL.value
+            and state.get("iteration", 0) < state.get("max_iterations", 1)
+        ):
+            logger.info(
+                f"[{state['job_id']}] Sandbox unavailable after mechanical HIPIFY — "
+                "running 1 Wave64-aware LLM translation pass before stopping"
+            )
+            return "debug"
+        logger.info(
+            f"[{state['job_id']}] Sandbox unavailable — stopping cleanly with "
+            "verification_level=translated"
+        )
         return END
 
     # Compile failed — check iteration budget BEFORE looping back to debug

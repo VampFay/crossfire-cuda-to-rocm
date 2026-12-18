@@ -30,6 +30,7 @@ from crossfire.schemas import (
     MigrationStrategy,
     ModelChoice,
     RunResult,
+    VerificationLevel,
 )
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent.parent / "src" / "crossfire" / "prompts"
@@ -371,6 +372,112 @@ class TestBudgetAndOscillation:
         assert len(result.iterations) == 3
         assert len(result.iterations) < 5
         assert routed_choices == [ModelChoice.LOCAL, ModelChoice.REMOTE]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "sandbox_error",
+        [
+            "[STUB MODE] Sandbox container 'crossfire-sandbox' not running.",
+            "Sandbox container 'crossfire-sandbox' not running.",
+            "Sandbox is not available on this host.",
+        ],
+    )
+    async def test_unavailable_sandbox_triggers_at_most_one_llm_call_after_hipify(
+        self, monkeypatch: pytest.MonkeyPatch, sandbox_error: str
+    ) -> None:
+        monkeypatch.setattr(
+            "crossfire.memory.store.get_memory",
+            lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None),
+        )
+        monkeypatch.setattr(
+            "crossfire.migration.hipify_adapter.hipify_file",
+            AsyncMock(return_value="// mechanical hipify\nhipMalloc(&d, 4);"),
+        )
+        monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: [])
+        monkeypatch.setattr(
+            "crossfire.sandbox.compiler.SandboxClient.compile",
+            AsyncMock(return_value=CompileResult(success=False, errors=sandbox_error)),
+        )
+        monkeypatch.setattr(
+            "crossfire.sandbox.compiler.SandboxClient.collect_attestation",
+            lambda self: {"gpu_model": "Demo Mode (no GPU detected)", "stub_mode": True},
+        )
+
+        llm_calls: list[dict] = []
+
+        async def fake_translate(**kwargs) -> ModelResponse:
+            llm_calls.append(kwargs)
+            return ModelResponse(
+                code="// wave64-aware translation\n#include <hip/hip_runtime.h>\n",
+                tokens_used=75,
+                cost_usd=0.0,
+            )
+
+        mock_client = SimpleNamespace(translate=AsyncMock(side_effect=fake_translate))
+        monkeypatch.setattr(ModelRouter, "get_model", lambda self, choice: mock_client)
+
+        result = await run_agent(
+            job_id="sandbox-unavail-hipify",
+            cuda_source="cudaMalloc(&d, 4);",
+            filename="unavail.cu",
+            max_iterations=5,
+        )
+
+        assert len(llm_calls) == 1
+        assert llm_calls[0].get("error_feedback") is None
+        assert len(result.iterations) == 2
+        assert result.verification_level == VerificationLevel.TRANSLATED
+        assert result.translated_code is not None
+        assert "wave64-aware translation" in result.translated_code
+        assert result.error is None
+
+    @pytest.mark.asyncio
+    async def test_unavailable_sandbox_stops_after_one_llm_call_when_hipify_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "crossfire.memory.store.get_memory",
+            lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None),
+        )
+        monkeypatch.setattr(
+            "crossfire.migration.hipify_adapter.hipify_file",
+            AsyncMock(return_value=None),
+        )
+        monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: [])
+        monkeypatch.setattr(
+            "crossfire.sandbox.compiler.SandboxClient.compile",
+            AsyncMock(
+                return_value=CompileResult(
+                    success=False,
+                    errors="[STUB MODE] Sandbox container 'crossfire-sandbox' not running.",
+                )
+            ),
+        )
+        monkeypatch.setattr(
+            "crossfire.sandbox.compiler.SandboxClient.collect_attestation",
+            lambda self: {"gpu_model": "Demo Mode (no GPU detected)", "stub_mode": True},
+        )
+
+        llm_calls = 0
+
+        async def fake_translate(**kwargs) -> ModelResponse:
+            nonlocal llm_calls
+            llm_calls += 1
+            return ModelResponse(code="__global__ void k() {}", tokens_used=40, cost_usd=0.0)
+
+        mock_client = SimpleNamespace(translate=AsyncMock(side_effect=fake_translate))
+        monkeypatch.setattr(ModelRouter, "get_model", lambda self, choice: mock_client)
+
+        result = await run_agent(
+            job_id="sandbox-unavail-llm",
+            cuda_source="__global__ void k() {}",
+            filename="unavail_llm.cu",
+            max_iterations=5,
+        )
+
+        assert llm_calls == 1
+        assert len(result.iterations) == 1
+        assert result.verification_level == VerificationLevel.TRANSLATED
 
 
 class TestModelClientsAndExtraction:

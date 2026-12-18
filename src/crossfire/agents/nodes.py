@@ -194,6 +194,22 @@ def _normalize_error(error_text: str) -> str:
     return normalized
 
 
+def is_sandbox_unavailable_error(errors: str | None) -> bool:
+    """Return True when compile failed solely because the ROCm sandbox is unavailable."""
+    if not errors:
+        return False
+    lowered = errors.lower()
+    if "[stub mode]" in lowered:
+        return True
+    if "sandbox container" in lowered and (
+        "not running" in lowered or "not available" in lowered or "unavailable" in lowered
+    ):
+        return True
+    return ("sandbox" in lowered or "hipcc" in lowered) and (
+        "not available" in lowered or "unavailable" in lowered
+    )
+
+
 def _compute_attempt_hash(translated_code: str, error_text: str) -> str:
     """Compute a stable SHA-256 hash of (translated_code, normalized_error)."""
     payload = f"{translated_code}\n---\n{_normalize_error(error_text)}"
@@ -386,8 +402,15 @@ async def translate_node(
 
     cuda_source_for_llm = state["cuda_source"]
     repair_feedback = state.get("error_feedback") or ""
+    compile_errors = (state.get("compile_result") or {}).get("errors")
+    sandbox_unavailable = is_sandbox_unavailable_error(compile_errors)
 
-    if iteration >= 1:
+    if iteration >= 1 and sandbox_unavailable:
+        # Upgrade mechanical HIPIFY output with a single Wave64-aware LLM pass
+        # without injecting missing-sandbox noise as a compile error.
+        strategy = MigrationStrategy.AGENT_REPAIRED
+        repair_feedback = ""
+    elif iteration >= 1:
         strategy = MigrationStrategy.AGENT_REPAIRED
         prev_code = state.get("translated_code") or hipified_code or ""
         diagnostics = state.get("compiler_diagnostics") or []
@@ -548,7 +571,8 @@ async def compile_node(
             error_feedback=err_text,
         )
         update["history"] = [*state.get("history", []), record]
-        update.update(_detect_oscillation(state, translated_code, err_text))
+        if not is_sandbox_unavailable_error(err_text):
+            update.update(_detect_oscillation(state, translated_code, err_text))
 
     _record_progress(config, update)
     return update
@@ -736,7 +760,13 @@ async def debug_node(
     feedback_parts = []
 
     compile_result = state.get("compile_result", {})
+    compile_errors = (compile_result or {}).get("errors")
     if compile_result and not compile_result.get("success"):
+        if is_sandbox_unavailable_error(compile_errors):
+            logger.debug(f"[{job_id}] Sandbox unavailable — omitting missing-sandbox feedback")
+            update = {"error_feedback": None, "compiler_diagnostics": []}
+            _record_progress(config, update)
+            return update
         diagnostics = state.get("compiler_diagnostics") or parse_compiler_diagnostics(
             compile_result.get("errors"),
             source_code=state.get("translated_code"),
