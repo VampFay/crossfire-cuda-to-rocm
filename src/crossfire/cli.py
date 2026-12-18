@@ -67,6 +67,7 @@ def _handle_audit(args: argparse.Namespace) -> int:
     """Execute ``crossfire audit`` against one or more paths."""
     from crossfire.analyzers.wave64_auditor import (
         audit_path,
+        filter_against_baseline,
         format_json,
         format_sarif,
         format_terminal,
@@ -76,6 +77,10 @@ def _handle_audit(args: argparse.Namespace) -> int:
     missing = [str(p) for p in targets if not p.exists()]
     if missing:
         sys.stderr.write(f"Error: path not found: {', '.join(missing)}\n")
+        return 2
+
+    if args.baseline and not Path(args.baseline).is_file():
+        sys.stderr.write(f"Error: baseline file not found: {args.baseline}\n")
         return 2
 
     ignore_rules: list[str] = []
@@ -94,6 +99,13 @@ def _handle_audit(args: argparse.Namespace) -> int:
                 ignore_rules=ignore_rules or None,
             )
         )
+
+    if args.baseline:
+        try:
+            findings = filter_against_baseline(findings, args.baseline)
+        except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            sys.stderr.write(f"Error loading baseline {args.baseline}: {exc}\n")
+            return 2
 
     formatters = {
         "terminal": format_terminal,
@@ -572,6 +584,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="RULE_ID[,RULE_ID]",
         help="Rule ID(s) to ignore (comma-separated or repeated)",
+    )
+    audit_parser.add_argument(
+        "--baseline",
+        metavar="JSON",
+        default=None,
+        help="Path to a crossfire audit JSON baseline; suppress pre-existing findings",
     )
     audit_parser.set_defaults(handler=_handle_audit)
 

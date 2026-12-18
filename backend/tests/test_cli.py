@@ -419,3 +419,84 @@ def test_cli_serve_invokes_uvicorn(monkeypatch):
     rc = main(["serve", "--host", "0.0.0.0", "--port", "9100"])
     assert rc == 0
     assert calls == [("crossfire.main:app", "0.0.0.0", 9100)]
+
+
+@pytest.mark.skipif(not HAS_WAVE64_AUDITOR, reason="wave64_auditor module not yet merged")
+def test_cli_audit_baseline_suppresses_shifted_and_fails_on_new_debt(tmp_path, capsys):
+    """crossfire audit --baseline ignores shifted baseline findings and fails on new debt."""
+    kfile = tmp_path / "legacy.cu"
+    kfile.write_text(
+        "#define WARP_SIZE 32\n"
+        "__global__ void legacy(int *out) { out[threadIdx.x] = threadIdx.x; }\n",
+        encoding="utf-8",
+    )
+    baseline_path = tmp_path / "baseline.json"
+    rc_base = main(
+        [
+            "audit",
+            str(kfile),
+            "--target",
+            "cdna",
+            "--format",
+            "json",
+            "--output",
+            str(baseline_path),
+            "--fail-on",
+            "none",
+        ]
+    )
+    assert rc_base == 0
+
+    # Shift the pre-existing issue down by 5 blank lines -> still passes with exit 0
+    kfile.write_text(
+        "\n\n\n\n\n"
+        "#define WARP_SIZE 32\n"
+        "__global__ void legacy(int *out) { out[threadIdx.x] = threadIdx.x; }\n",
+        encoding="utf-8",
+    )
+    rc_shifted = main(
+        [
+            "audit",
+            str(kfile),
+            "--target",
+            "cdna",
+            "--baseline",
+            str(baseline_path),
+            "--format",
+            "json",
+            "--fail-on",
+            "error",
+        ]
+    )
+    shifted_out = json.loads(capsys.readouterr().out)
+    assert rc_shifted == 0
+    assert shifted_out["findings"] == []
+
+    # Introduce a new portability error -> triggers exit code 1 under --fail-on error
+    kfile.write_text(
+        "\n\n\n\n\n"
+        "#define WARP_SIZE 32\n"
+        "__global__ void legacy(int *out) {\n"
+        "    unsigned m = __ballot_sync(0xFFFFFFFF, threadIdx.x > 0);\n"
+        "    out[threadIdx.x] = (int)m;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    rc_new = main(
+        [
+            "audit",
+            str(kfile),
+            "--target",
+            "cdna",
+            "--baseline",
+            str(baseline_path),
+            "--format",
+            "json",
+            "--fail-on",
+            "error",
+        ]
+    )
+    new_out = json.loads(capsys.readouterr().out)
+    assert rc_new == 1
+    assert any(f["rule_id"] in ("CF-W64-002", "CF-W64-003") for f in new_out["findings"])
+    assert not any(f["rule_id"] == "CF-W64-001" for f in new_out["findings"])

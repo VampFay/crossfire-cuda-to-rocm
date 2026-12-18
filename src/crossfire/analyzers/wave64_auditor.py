@@ -9,15 +9,17 @@ CUDA-only library calls, and unsupported `nvcc` build flags.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 import re
 import tomllib
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from pathlib import Path
-from typing import Literal
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal
 
 Severity = Literal["error", "warning", "info"]
 TargetArch = Literal["cdna", "rdna", "all"]
@@ -495,32 +497,55 @@ def _extract_suppressed_lines(source: str) -> dict[int, set[str] | None]:
 
 
 _PP_DIRECTIVE_RE = re.compile(r"^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)$")
-_HIP_POS_MACRO_RE = re.compile(
-    r"\b(?:__HIP_PLATFORM_AMD__|__HIP_PLATFORM_HCC__|__HIP__|__HIPCC__|"
-    r"GGML_USE_HIP|USE_ROCM|HAVE_HIP|WITH_HIP)\b"
+_HIP_GUARD_NAMES = (
+    r"__HIP_PLATFORM_AMD__|__HIP_PLATFORM_HCC__|__HIP__|__HIPCC__|"
+    r"GGML_USE_HIP|USE_ROCM|USE_AMD_ROCM|HAVE_HIP|WITH_HIP|"
+    r"BNB_HIP|BUILD_HIP|C10_HIP|TORCH_USE_HIP|ENABLE_HIP"
 )
+_HIP_POS_MACRO_RE = re.compile(rf"\b(?:{_HIP_GUARD_NAMES})\b")
 _HIP_NEG_EXPR_RE = re.compile(
-    r"!\s*defined\s*\(\s*(?:__HIP_PLATFORM_AMD__|__HIP_PLATFORM_HCC__|"
-    r"__HIP__|__HIPCC__|GGML_USE_HIP|USE_ROCM|HAVE_HIP|WITH_HIP)\s*\)"
+    rf"!\s*(?:defined\s*\(\s*(?:{_HIP_GUARD_NAMES})\s*\)|(?:{_HIP_GUARD_NAMES})\b)"
+)
+_CDNA_GUARD_NAMES = r"__GFX9__|__gfx9\w*__|IS_CDNA\w*"
+_CDNA_POS_MACRO_RE = re.compile(rf"\b(?:{_CDNA_GUARD_NAMES})\b")
+_CDNA_NEG_EXPR_RE = re.compile(
+    rf"!\s*(?:defined\s*\(\s*(?:{_CDNA_GUARD_NAMES})\s*\)|(?:{_CDNA_GUARD_NAMES})\b)"
+)
+_WAVE32_ONLY_EXPR_RE = re.compile(r"\b__AMDGCN_WAVEFRONT_SIZE(?:__)?\s*==\s*32[uU]?\b")
+_WAVE64_ONLY_EXPR_RE = re.compile(r"\b__AMDGCN_WAVEFRONT_SIZE(?:__)?\s*==\s*64[uU]?\b")
+_PRE_ROCM7_EXPR_RE = re.compile(
+    r"\bROCM_VERSION_MAJOR\s*(?:<\s*7\b|<=\s*6\b|==\s*[1-6]\b)"
+    r"|\bROCM_VERSION\s*<\s*70000\b"
+)
+_ROCM7_PLUS_EXPR_RE = re.compile(
+    r"\bROCM_VERSION_MAJOR\s*>=\s*7\b|\bROCM_VERSION\s*>=\s*70000\b"
 )
 _CUDA_ONLY_MACRO_RE = re.compile(r"\b(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\b")
 _CUDA_NEG_EXPR_RE = re.compile(
-    r"!\s*defined\s*\(\s*(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\s*\)"
+    r"!\s*(?:defined\s*\(\s*(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\s*\)|(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\b)"
+)
+_HIP_ALIAS_DEFINE_RE = re.compile(
+    r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(?:hip|roc|miopen|rccl)\w*\b",
+    re.MULTILINE | re.IGNORECASE,
 )
 
 
 def _classify_pp_condition(directive: str, rest: str) -> str:
-    """Classify preprocessor condition as hip_pos, hip_neg, cuda_only, or other."""
+    """Classify preprocessor condition as hip_pos, hip_neg, cuda_only, cdna_pos, cdna_neg, or other."""
     clean = _mask_cpp_comments_only(rest).strip()
     if directive == "ifdef":
         if _HIP_POS_MACRO_RE.search(clean):
             return "hip_pos"
+        if _CDNA_POS_MACRO_RE.search(clean):
+            return "cdna_pos"
         if _CUDA_ONLY_MACRO_RE.search(clean):
             return "cuda_only"
         return "other"
     if directive == "ifndef":
         if _HIP_POS_MACRO_RE.search(clean):
             return "hip_neg"
+        if _CDNA_POS_MACRO_RE.search(clean):
+            return "cdna_neg"
         if _CUDA_ONLY_MACRO_RE.search(clean):
             return "hip_pos"
         return "other"
@@ -530,26 +555,36 @@ def _classify_pp_condition(directive: str, rest: str) -> str:
         return "hip_neg"
     if _CUDA_NEG_EXPR_RE.search(clean):
         return "hip_pos"
+    if _CDNA_NEG_EXPR_RE.search(clean) and not _HIP_POS_MACRO_RE.search(clean):
+        return "cdna_neg"
+    if _WAVE32_ONLY_EXPR_RE.search(clean):
+        return "cdna_neg"
+    if _WAVE64_ONLY_EXPR_RE.search(clean):
+        return "cdna_pos"
     has_hip = bool(_HIP_POS_MACRO_RE.search(clean))
     has_cuda = bool(_CUDA_ONLY_MACRO_RE.search(clean))
     if has_hip and not has_cuda:
         return "hip_pos"
+    if _CDNA_POS_MACRO_RE.search(clean) and not has_cuda:
+        return "cdna_pos"
     if has_cuda and not has_hip:
         return "cuda_only"
     return "other"
 
 
-def _find_cuda_only_lines(source: str) -> set[int]:
-    """Identify 1-indexed lines inside NVIDIA-only preprocessor branches.
+def _find_cuda_only_lines(source: str, *, target: TargetArch = "all") -> set[int]:
+    """Identify 1-indexed lines inside NVIDIA-only or non-target preprocessor branches.
 
-    Tracks nested ``#ifdef __HIP_PLATFORM_AMD__`` / ``#if defined(...)`` /
-    ``#ifdef __HIP_PLATFORM_HCC__`` / ``#ifdef __CUDA_ARCH__`` / ``#else`` /
-    ``#endif`` blocks.
+    Tracks nested ``#ifdef __HIP_PLATFORM_AMD__``, project HIP guards
+    (``USE_ROCM``, ``USE_AMD_ROCM``, ``BNB_HIP``, ``BUILD_HIP``, ``C10_HIP``),
+    CDNA guards (``__GFX9__`` under ``--target cdna``), ``__CUDA_ARCH__``,
+    ``#else``, and ``#endif`` blocks.
     """
     lines = source.split("\n")
     cuda_only: set[int] = set()
-    # Stack entries: [kind, current_branch_is_cuda_only]
+    # Stack entries: [kind, current_branch_is_cuda_only_or_excluded]
     stack: list[list[object]] = []
+    skip_non_cdna = target in ("cdna", "all")
 
     i = 0
     n = len(lines)
@@ -574,7 +609,9 @@ def _find_cuda_only_lines(source: str) -> set[int]:
             rest = match.group(2)
             if directive in ("ifdef", "ifndef", "if"):
                 kind = _classify_pp_condition(directive, rest)
-                is_cuda = kind in ("hip_neg", "cuda_only")
+                is_cuda = kind in ("hip_neg", "cuda_only") or (
+                    kind == "cdna_neg" and skip_non_cdna
+                )
                 stack.append([kind, is_cuda])
             elif directive == "elif":
                 if stack:
@@ -583,6 +620,10 @@ def _find_cuda_only_lines(source: str) -> set[int]:
                         stack[-1] = ["hip_pos", False]
                     elif kind in ("hip_neg", "cuda_only"):
                         stack[-1][1] = True
+                    elif kind == "cdna_pos":
+                        stack[-1] = ["cdna_pos", False]
+                    elif kind == "cdna_neg" and skip_non_cdna:
+                        stack[-1] = ["cdna_neg", True]
                     else:
                         stack[-1][1] = False
             elif directive == "else":
@@ -592,12 +633,68 @@ def _find_cuda_only_lines(source: str) -> set[int]:
                         stack[-1][1] = True
                     elif kind in ("hip_neg", "cuda_only"):
                         stack[-1][1] = False
+                    elif kind == "cdna_pos" and skip_non_cdna:
+                        stack[-1][1] = True
+                    elif kind == "cdna_neg" and skip_non_cdna:
+                        stack[-1][1] = False
             elif directive == "endif" and stack:
                 stack.pop()
 
         i = end_i + 1
 
     return cuda_only
+
+
+def _find_pre_rocm7_lines(source: str) -> set[int]:
+    """Identify 1-indexed lines explicitly guarded for ROCm < 7 compatibility."""
+    lines = source.split("\n")
+    guarded: set[int] = set()
+    stack: list[list[object]] = []
+
+    i = 0
+    n = len(lines)
+    while i < n:
+        start_lineno = i + 1
+        combined = lines[i].rstrip()
+        end_i = i
+        while combined.endswith("\\") and end_i + 1 < n:
+            end_i += 1
+            combined = combined[:-1] + " " + lines[end_i].rstrip()
+
+        if any(bool(frame[1]) for frame in stack):
+            for ln in range(start_lineno, end_i + 2):
+                guarded.add(ln)
+
+        match = _PP_DIRECTIVE_RE.match(combined)
+        if match:
+            directive = match.group(1)
+            rest = _mask_cpp_comments_only(match.group(2)).strip()
+            if directive in ("if", "ifdef", "ifndef"):
+                if directive == "if" and _PRE_ROCM7_EXPR_RE.search(rest):
+                    stack.append(["pre7", True])
+                elif directive == "if" and _ROCM7_PLUS_EXPR_RE.search(rest):
+                    stack.append(["rocm7plus", False])
+                else:
+                    stack.append(["other", False])
+            elif directive == "elif" and stack:
+                if _PRE_ROCM7_EXPR_RE.search(rest):
+                    stack[-1] = ["pre7", True]
+                elif _ROCM7_PLUS_EXPR_RE.search(rest):
+                    stack[-1] = ["rocm7plus", False]
+                else:
+                    stack[-1] = ["other", False]
+            elif directive == "else" and stack:
+                kind = str(stack[-1][0])
+                if kind == "pre7":
+                    stack[-1][1] = False
+                elif kind == "rocm7plus":
+                    stack[-1][1] = True
+            elif directive == "endif" and stack:
+                stack.pop()
+
+        i = end_i + 1
+
+    return guarded
 
 
 _DEVICE_FUNC_ATTR_RE = re.compile(r"\b(?:__global__|__device__)\b")
@@ -1830,9 +1927,12 @@ def _run_regex_audit(
                 cuda_only_lines=cuda_only_lines,
             )
 
-    # CF-ROCM-001: Deprecated __AMDGCN_WAVEFRONT_SIZE macro
+    # CF-ROCM-001: Deprecated __AMDGCN_WAVEFRONT_SIZE macro (skip explicit ROCm < 7 guards)
+    pre_rocm7_lines = _find_pre_rocm7_lines(source)
     for m in _ROCM_WAVEFRONT_MACRO_RE.finditer(code_only):
         line, col = line_index.from_char_offset(m.start())
+        if line in pre_rocm7_lines:
+            continue
         _add_finding(
             findings,
             seen,
@@ -1975,14 +2075,21 @@ def _run_regex_audit(
         )
 
     # CF-LIB-001: Library migration notes (first non-suppressed occurrence per category per file)
+    hip_aliased_syms = {am.group(1) for am in _HIP_ALIAS_DEFINE_RE.finditer(comments_masked)}
     for _tag, sev, pattern, msg, suggestion in _LIB_RULES:
         for m in pattern.finditer(comments_masked):
+            matched_tok = m.group(0)
             if (
-                not m.group(0).lstrip().startswith("#")
-                and code_only[m.start() : m.end()] != m.group(0)
+                not matched_tok.lstrip().startswith("#")
+                and code_only[m.start() : m.end()] != matched_tok
             ):
                 continue
             line, col = line_index.from_char_offset(m.start())
+            if (
+                matched_tok.strip() in hip_aliased_syms
+                or _HIP_ALIAS_DEFINE_RE.match(line_index.snippet_at(line))
+            ):
+                continue
             if _is_suppressed("CF-LIB-001", line, suppressed_lines, ignore_rules, cuda_only_lines):
                 continue
             _add_finding(
@@ -2101,7 +2208,11 @@ def audit_source(
     )
     line_index = _LineIndex(source)
     suppressed_lines = _extract_suppressed_lines(source)
-    cuda_only_lines = _find_cuda_only_lines(source) if not _is_build_file(filename) else set()
+    cuda_only_lines = (
+        _find_cuda_only_lines(source, target=norm_target)
+        if not _is_build_file(filename)
+        else set()
+    )
 
     findings: list[AuditFinding] = []
     seen: set[tuple[str, int, int]] = set()
@@ -2211,6 +2322,97 @@ def audit_path(
         )
 
     return all_findings
+
+
+# ============================================================
+# Baseline debt-gating
+# ============================================================
+
+
+def _normalize_relative_path(raw_path: str, base_dir: Path | None = None) -> str:
+    """Normalize a finding file path into a stable POSIX relative path string."""
+    if not raw_path or raw_path == "<input>":
+        return "<input>"
+    cleaned = raw_path.replace("\\", "/").strip().removeprefix("./")
+    p = Path(cleaned)
+    if p.is_absolute():
+        base = (base_dir or Path.cwd()).resolve()
+        try:
+            rel = p.resolve().relative_to(base)
+            return rel.as_posix()
+        except ValueError:
+            try:
+                rel_unresolved = p.relative_to(base)
+                return rel_unresolved.as_posix()
+            except ValueError:
+                return PurePosixPath(cleaned.lstrip("/")).as_posix()
+    return PurePosixPath(cleaned).as_posix()
+
+
+def finding_fingerprint(
+    finding: AuditFinding | Mapping[str, Any],
+    *,
+    base_dir: Path | str | None = None,
+) -> str:
+    """Compute a line-number-independent fingerprint for baseline debt-gating.
+
+    Uses the normalized relative path, ``rule_id``, and whitespace-normalized
+    ``snippet`` so unrelated line-number shifts do not invalidate baselines.
+    """
+    if isinstance(finding, Mapping):
+        raw_file = str(finding.get("file", "") or "")
+        rule_id = str(finding.get("rule_id", "") or "").strip().upper()
+        snippet = str(finding.get("snippet", "") or "")
+    else:
+        raw_file = finding.file
+        rule_id = finding.rule_id.strip().upper()
+        snippet = finding.snippet
+
+    base = Path(base_dir) if base_dir is not None else None
+    rel_path = _normalize_relative_path(raw_file, base_dir=base)
+    norm_snippet = " ".join(snippet.split())
+    payload = f"{rel_path}\0{rule_id}\0{norm_snippet}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def filter_against_baseline(
+    findings: Sequence[AuditFinding],
+    baseline_path: Path | str,
+    *,
+    base_dir: Path | str | None = None,
+) -> list[AuditFinding]:
+    """Filter findings against a prior ``crossfire audit --format json`` baseline.
+
+    Matches by multiset count of ``finding_fingerprint(finding)`` so shifting lines
+    in existing code stays suppressed while newly introduced findings (even on
+    identical lines) are still reported.
+    """
+    raw = json.loads(Path(baseline_path).read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        items = raw.get("findings")
+        if not isinstance(items, list):
+            raise TypeError(
+                f"Baseline JSON {baseline_path} must contain a 'findings' list."
+            )
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise TypeError(f"Unsupported baseline JSON structure in {baseline_path}.")
+
+    base = Path(base_dir) if base_dir is not None else None
+    baseline_counts: Counter[str] = Counter()
+    for item in items:
+        if isinstance(item, Mapping):
+            baseline_counts[finding_fingerprint(item, base_dir=base)] += 1
+
+    remaining: list[AuditFinding] = []
+    for f in findings:
+        fp = finding_fingerprint(f, base_dir=base)
+        if baseline_counts[fp] > 0:
+            baseline_counts[fp] -= 1
+            continue
+        remaining.append(f)
+    return remaining
 
 
 # ============================================================
