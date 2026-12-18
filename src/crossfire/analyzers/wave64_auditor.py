@@ -864,9 +864,11 @@ _ARCH_ASYNC_TMA_RE = re.compile(
 )
 
 # CF-FP8-001: CUDA FP8 headers / types
-_FP8_RE = re.compile(
+_FP8_INCLUDE_RE = re.compile(
     r"#\s*include\s*[<\"](?:[^>\"]*/)?cuda_fp8\.h(?:pp)?[>\"]"
-    r"|\b(?:__nv_fp8(?:x[24])?_(?:e4m3|e5m2)|__nv_fp8_storage_t|__nv_cvt_float_to_fp8)\b"
+)
+_FP8_SYM_RE = re.compile(
+    r"\b(?:__nv_fp8(?:x[24])?_(?:e4m3|e5m2)|__nv_fp8_storage_t|__nv_cvt_float_to_fp8)\b"
 )
 
 # CF-ROCM-001: Deprecated ROCm 7.x wavefront macro
@@ -897,7 +899,7 @@ def _is_amdgpu_inline_asm(asm_text: str) -> bool:
         or _AMDGPU_ASM_CONSTRAINT_RE.search(asm_text)
     )
 
-_WMMA_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:[^>"]*/)?mma\.h[>"]')
+_WMMA_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:(?:nv)?cuda/)?mma\.h[>"]')
 _WMMA_NS_RE = re.compile(r"\bnvcuda\s*::\s*wmma\b|(?<!roc)\bwmma\s*::")
 _WMMA_PTX_RE = re.compile(r"\b(?:w?mma\.sync|wgmma\.mma_async)\b")
 
@@ -1803,26 +1805,30 @@ def _run_regex_audit(
         )
 
     # CF-FP8-001: <cuda_fp8.h> / __nv_fp8_*
-    for m in _FP8_RE.finditer(comments_masked):
-        line, col = line_index.from_char_offset(m.start())
-        _add_finding(
-            findings,
-            seen,
-            line_index,
-            rule_id="CF-FP8-001",
-            severity="warning",
-            filename=filename,
-            line=line,
-            column=col,
-            message=(
-                f"CUDA FP8 `{m.group(0).strip()}` differs from MI300X FNUZ FP8 "
-                "(E4M3FN vs E4M3FNUZ NaN/bias encoding)."
-            ),
-            suggestion=_RULE_CATALOG["CF-FP8-001"]["help"],
-            suppressed_lines=suppressed_lines,
-            ignore_rules=ignore_rules,
-            cuda_only_lines=cuda_only_lines,
-        )
+    for pat, scan_text in (
+        (_FP8_INCLUDE_RE, comments_masked),
+        (_FP8_SYM_RE, code_only),
+    ):
+        for m in pat.finditer(scan_text):
+            line, col = line_index.from_char_offset(m.start())
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-FP8-001",
+                severity="warning",
+                filename=filename,
+                line=line,
+                column=col,
+                message=(
+                    f"CUDA FP8 `{m.group(0).strip()}` differs from MI300X FNUZ FP8 "
+                    "(E4M3FN vs E4M3FNUZ NaN/bias encoding)."
+                ),
+                suggestion=_RULE_CATALOG["CF-FP8-001"]["help"],
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
 
     # CF-ROCM-001: Deprecated __AMDGCN_WAVEFRONT_SIZE macro
     for m in _ROCM_WAVEFRONT_MACRO_RE.finditer(code_only):
@@ -1971,6 +1977,11 @@ def _run_regex_audit(
     # CF-LIB-001: Library migration notes (first non-suppressed occurrence per category per file)
     for _tag, sev, pattern, msg, suggestion in _LIB_RULES:
         for m in pattern.finditer(comments_masked):
+            if (
+                not m.group(0).lstrip().startswith("#")
+                and code_only[m.start() : m.end()] != m.group(0)
+            ):
+                continue
             line, col = line_index.from_char_offset(m.start())
             if _is_suppressed("CF-LIB-001", line, suppressed_lines, ignore_rules, cuda_only_lines):
                 continue
@@ -1993,7 +2004,7 @@ def _run_regex_audit(
 
     # CF-LIB-001: Unsupported nvcc flags (e.g. inline CLI snippets)
     for _tag, pattern, msg, suggestion in _NVCC_FLAG_RULES:
-        for m in pattern.finditer(comments_masked):
+        for m in pattern.finditer(code_only):
             line, col = line_index.from_char_offset(m.start())
             if _is_suppressed("CF-LIB-001", line, suppressed_lines, ignore_rules, cuda_only_lines):
                 continue
