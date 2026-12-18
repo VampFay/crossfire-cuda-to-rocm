@@ -6,6 +6,7 @@ Used by the /translate-repo endpoint to handle multi-file CUDA codebases.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import shutil
@@ -19,6 +20,7 @@ _SAFE_GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 MAX_REPO_FILES = 200
 MAX_TOTAL_SOURCE_BYTES = 10 * 1024 * 1024  # 10 MiB
 MAX_CLONED_DIR_BYTES = 50 * 1024 * 1024  # 50 MiB
+CLONE_SIZE_POLL_INTERVAL = 0.25
 
 
 def _validate_github_segment(value: str, label: str) -> str:
@@ -100,8 +102,9 @@ async def clone_repo(
     target_dir: Path | None = None,
     depth: int = 1,
     max_cloned_dir_bytes: int = MAX_CLONED_DIR_BYTES,
+    size_poll_interval: float = CLONE_SIZE_POLL_INTERVAL,
 ) -> Path:
-    """Clone a GitHub repo (shallow clone with blob size filter)."""
+    """Clone a GitHub repo (shallow clone with blob size filter and live size guard)."""
     owner = _validate_github_segment(owner, "owner")
     repo = _validate_github_segment(repo, "repo")
 
@@ -138,6 +141,22 @@ async def clone_repo(
             start_new_session=True,
         )
 
+        size_breached: list[int] = []
+
+        async def _watch_clone_size() -> None:
+            while True:
+                if clone_path.exists():
+                    current_bytes = await asyncio.to_thread(_get_directory_size_bytes, clone_path)
+                    if current_bytes > max_cloned_dir_bytes:
+                        size_breached.append(current_bytes)
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        return
+                await asyncio.sleep(size_poll_interval)
+
+        watcher_task = asyncio.create_task(_watch_clone_size())
         try:
             _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
         except TimeoutError as exc:
@@ -147,6 +166,17 @@ async def clone_repo(
                 pass
             await proc.wait()
             raise RuntimeError("Git clone timed out") from exc
+        finally:
+            watcher_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher_task
+
+        if size_breached:
+            cleanup_repo(clone_path)
+            raise ValueError(
+                f"Cloned repository size ({size_breached[0]} bytes) exceeds "
+                f"MAX_CLONED_DIR_BYTES ({max_cloned_dir_bytes} bytes)."
+            )
 
         if proc.returncode != 0:
             error_msg = stderr.decode(errors="replace")

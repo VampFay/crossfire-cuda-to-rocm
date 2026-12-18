@@ -1,10 +1,10 @@
 """
-Basic auth middleware — protects demo from unauthorized access.
+Basic auth middleware — fails closed by default to protect API endpoints.
 
-When DEMO_BASIC_AUTH_USER and DEMO_BASIC_AUTH_PASS are set in env,
-all requests must include basic auth credentials.
-
-Disable by leaving both env vars empty (default — open demo).
+Authentication is enforced unless BOTH DEMO_BASIC_AUTH_USER and
+DEMO_BASIC_AUTH_PASS are unset AND ALLOW_UNAUTHENTICATED_API=true is
+explicitly configured. Setting only one credential raises RuntimeError
+on initialization and denies verification.
 """
 from __future__ import annotations
 
