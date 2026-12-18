@@ -22,11 +22,12 @@ pip install crossfire-rocm
 crossfire audit ./src --format terminal
 ```
 
-Emit SARIF 2.1.0 for GitHub Code Scanning or JSON for custom tooling:
+Emit SARIF 2.1.0 for GitHub Code Scanning, target AMD CDNA/RDNA specifically, or suppress rules via `// crossfire-ignore` / `[tool.crossfire]`:
 
 ```bash
+crossfire audit samples/cuda/ --target cdna --format terminal
 crossfire audit samples/cuda/ --format sarif --output crossfire.sarif
-crossfire audit samples/cuda/ --format json --fail-on error
+crossfire audit samples/cuda/ --ignore CF-LIB-001 --format json --fail-on error
 ```
 
 ---
@@ -35,10 +36,17 @@ crossfire audit samples/cuda/ --format json --fail-on error
 
 | Rule ID | Severity | What It Catches |
 |---|---|---|
-| `CF-W64-001` | `error` | Hardcoded warp size `32` (`#define WARP_SIZE 32`, `tid & 31`, `tid % 32`, `tid >> 5`, `shared[tid / 32]`) |
-| `CF-W64-002` | `error` | 32-bit active mask `0xFFFFFFFF` in `__shfl_*_sync`, `__ballot_sync`, `__any_sync`, `__all_sync`, `__activemask` |
+| `CF-W64-001` | `error` | Hardcoded warp size `32` (`#define WARP_SIZE 32`, `tid & 31`, `tid % 32`, `tid >> 5`, `shared[tid / 32]` in device/GPU scope) |
+| `CF-W64-002` | `error` | 32-bit active mask (`0xFFFFFFFF`, `~0u`, `UINT_MAX`) in `__shfl_*_sync`, `__ballot_sync`, `__any_sync`, `__all_sync`, `__activemask` |
 | `CF-W64-003` | `error` | 32-bit `uint32_t` / `unsigned int` storing `__ballot_sync` or `__activemask` (truncates lanes 32–63 on Wave64) |
 | `CF-W64-004` | `error` | Warp-shuffle reduction loop starting at `offset = 16` instead of `warpSize / 2` |
+| `CF-W64-005` | `error` | 32-bit bit-intrinsics (`__popc`, `__ffs`, `__clz`, `__brev`) applied to `__ballot_sync` / `__activemask` (use `*ll` variants) |
+| `CF-W64-006` | `error` | 32-bit lane bit-shift (`1 << lane`, `1u << lane_id`) invoking UB when `lane >= 32` on Wave64 (use `1ULL << lane`) |
+| `CF-W64-007` | `warning` | Partial/non-full `__syncwarp(mask)` mask argument with non-trivial divergence semantics on AMD SIMT |
+| `CF-CDNA-001` | `error` (`cdna`) / `warning` (`all`) | Hardware texture/image calls (`tex1D`, `tex2D`, `cudaTextureObject_t`, `surf2D*`) unsupported on CDNA (`__HIP_NO_IMAGE_SUPPORT == 1`) |
+| `CF-ARCH-001` | `error` | NVIDIA-only async copy / Hopper TMA primitives (`__pipeline_memcpy_async`, `cuda::memcpy_async`, `cp.async`, `CUtensorMap`) |
+| `CF-FP8-001` | `warning` | `<cuda_fp8.h>` / `__nv_fp8_e4m3` / `__nv_fp8_e5m2` (OCP E4M3FN vs MI300X E4M3FNUZ NaN/bias incompatibility) |
+| `CF-ROCM-001` | `warning` | Deprecated `__AMDGCN_WAVEFRONT_SIZE` / `__AMDGCN_WAVEFRONT_SIZE__` macro in ROCm 7.x (use `warpSize`) |
 | `CF-ATTR-001` | `warning` | `__launch_bounds__(maxThreads, minBlocks)` second-argument semantic difference on HIP |
 | `CF-PTX-001` | `error` | Inline assembly (`asm` / `asm volatile` / `__asm__`) not portable to AMD GPUs |
 | `CF-WMMA-001` | `error` | NVIDIA Tensor Core `nvcuda::wmma` / `mma.h` / `mma.sync` requiring `rocWMMA` or MFMA |
@@ -66,6 +74,7 @@ jobs:
       - uses: VampFay/crossfire-cuda-to-rocm/.github/actions/audit@main
         with:
           path: "src/"
+          target: "cdna"
           fail-on: "error"
           sarif-file: "crossfire.sarif"
       - uses: github/codeql-action/upload-sarif@v3

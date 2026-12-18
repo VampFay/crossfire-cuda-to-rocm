@@ -10,6 +10,10 @@ inputs:
     description: "Minimum severity to fail the check (error, warning, none)."
     required: false
     default: "error"
+  target:
+    description: "Target AMD GPU family (cdna, rdna, or all)."
+    required: false
+    default: "all"
   sarif-file:
     description: "Optional output path for SARIF 2.1.0 report (for github/codeql-action/upload-sarif)."
     required: false
@@ -59,6 +63,7 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_TARGET: ${{ inputs.target }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         EVENT_NAME: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
@@ -100,10 +105,10 @@ runs:
         JSON_REPORT=$(mktemp)
         trap 'rm -f "$JSON_REPORT"' EXIT
 
-        crossfire audit "${TARGETS[@]}" --format json --output "$JSON_REPORT" --fail-on none
+        crossfire audit "${TARGETS[@]}" --target "$INPUT_TARGET" --format json --output "$JSON_REPORT" --fail-on none
 
         if [ -n "$INPUT_SARIF_FILE" ]; then
-          crossfire audit "${TARGETS[@]}" --format sarif --output "$INPUT_SARIF_FILE" --fail-on none
+          crossfire audit "${TARGETS[@]}" --target "$INPUT_TARGET" --format sarif --output "$INPUT_SARIF_FILE" --fail-on none
           echo "sarif-file=$INPUT_SARIF_FILE" >> "$GITHUB_OUTPUT"
         else
           echo "sarif-file=" >> "$GITHUB_OUTPUT"
