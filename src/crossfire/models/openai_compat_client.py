@@ -274,7 +274,7 @@ class OpenAICompatClient(BaseModelClient):
                 "model": settings.gemini_model,
                 "fallback_api_key": "",
                 "requires_api_key": True,
-                "max_tokens": settings.openai_max_tokens,
+                "max_tokens": settings.gemini_max_tokens,
                 "temperature": settings.openai_temperature,
             }
         return {

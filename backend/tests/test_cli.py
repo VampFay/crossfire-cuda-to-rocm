@@ -500,3 +500,43 @@ def test_cli_audit_baseline_suppresses_shifted_and_fails_on_new_debt(tmp_path, c
     assert rc_new == 1
     assert any(f["rule_id"] in ("CF-W64-002", "CF-W64-003") for f in new_out["findings"])
     assert not any(f["rule_id"] == "CF-W64-001" for f in new_out["findings"])
+
+
+def test_cli_port_includes_error_on_failure(tmp_path, monkeypatch, capsys):
+    """crossfire port JSON summary includes exact error string when agent fails."""
+    from crossfire.schemas import JobStatus, TranslationResult, VerificationLevel
+
+    cu_file = tmp_path / "fail_port.cu"
+    cu_file.write_text("__global__ void k() {}\n", encoding="utf-8")
+    out_hip = tmp_path / "fail_port.hip"
+
+    async def fake_run_agent(**kwargs):
+        return TranslationResult(
+            job_id=kwargs["job_id"],
+            status=JobStatus.FAILED,
+            verification_level=VerificationLevel.ANALYZED,
+            cuda_source=kwargs["cuda_source"],
+            translated_code=None,
+            iterations=[],
+            total_tokens=0,
+            total_cost_usd=0.0,
+            stub_mode=False,
+            error="Upstream Gemini HTTP 429 quota exceeded",
+        )
+
+    monkeypatch.setattr("crossfire.agents.graph.run_agent", fake_run_agent)
+    rc = main(
+        [
+            "port",
+            str(cu_file),
+            "--provider",
+            "gemini",
+            "--output",
+            str(out_hip),
+        ]
+    )
+    summary = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert summary["status"] == "failed"
+    assert summary["iterations"] == 0
+    assert summary["error"] == "Upstream Gemini HTTP 429 quota exceeded"

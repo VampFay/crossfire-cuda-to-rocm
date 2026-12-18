@@ -61,6 +61,7 @@ Beyond simple syntactic substitutions, you must handle semantic mapping:
   - `val += __shfl_down_sync(0xFFFFFFFFFFFFFFFFULL, val, offset);`
 
 ### Textures (use HIP Runtime API texture objects)
+- **CDNA GPUs (MI200/MI300X, `gfx942`) define `__HIP_NO_IMAGE_SUPPORT == 1`** and have no hardware texture/surface units: when targeting CDNA, replace `tex1D` / `tex2D` / `tex3D` / `cudaTextureObject_t` / `surf2D*` calls with explicit global/shared buffer loads (only use HIP texture objects below on RDNA targets).
 - CUDA texture objects work in HIP via `hipTextureObject_t`
 - `cudaTextureObject_t` → `hipTextureObject_t`
 - `cudaCreateTextureObject` → `hipCreateTextureObject`
