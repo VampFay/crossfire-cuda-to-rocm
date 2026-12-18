@@ -185,6 +185,7 @@ async def run_agent(
     max_iterations: int | None = None,
     budget: JobBudget | None = None,
     include_dirs: list[str] | None = None,
+    allowed_include_roots: list[str] | None = None,
 ) -> TranslationResult:
     """
     Run the full translation agent on a CUDA source file.
@@ -263,6 +264,7 @@ async def run_agent(
                 "runtime_usage": runtime_usage,
                 "latest_state": latest_state,
                 "include_dirs": include_dirs or [],
+                "allowed_include_roots": allowed_include_roots or [],
             }
         }
         final_state = await graph.ainvoke(state, config=config)

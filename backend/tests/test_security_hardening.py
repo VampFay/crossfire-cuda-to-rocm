@@ -41,7 +41,8 @@ def _clear_app_rate_limit_buckets() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _reset_rate_limits():
+def _reset_rate_limits(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ALLOW_UNAUTHENTICATED_API", "true")
     _clear_app_rate_limit_buckets()
     yield
     _clear_app_rate_limit_buckets()
@@ -127,9 +128,47 @@ class TestRepoClonerHardening:
         assert "-c" in cmd
         idx = cmd.index("-c")
         assert cmd[idx + 1] == "core.symlinks=false"
+        assert "--filter=blob:limit=100k" in cmd
         assert "--" in cmd
         assert captured["kwargs"]["start_new_session"] is True
         assert killed == [(42424, signal.SIGKILL)]
+
+    @pytest.mark.asyncio
+    async def test_clone_repo_enforces_cloned_dir_byte_cap_and_cleans_up(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        assert repo_cloner.MAX_CLONED_DIR_BYTES == 50 * 1024 * 1024
+
+        target_parent = tmp_path / "clones"
+        clone_dir = target_parent / "huge-repo"
+
+        class FakeProc:
+            pid = 51515
+            returncode = 0
+
+            async def communicate(self):
+                clone_dir.mkdir(parents=True, exist_ok=True)
+                (clone_dir / "big_asset.bin").write_bytes(b"x" * 2048)
+                return b"", b""
+
+            async def wait(self):
+                return 0
+
+        async def fake_exec(*cmd, **kwargs):
+            assert "--filter=blob:limit=100k" in cmd
+            return FakeProc()
+
+        monkeypatch.setattr(repo_cloner.asyncio, "create_subprocess_exec", fake_exec)
+
+        with pytest.raises(ValueError, match="MAX_CLONED_DIR_BYTES"):
+            await repo_cloner.clone_repo(
+                "octocat",
+                "huge-repo",
+                target_dir=target_parent,
+                max_cloned_dir_bytes=1024,
+            )
+
+        assert not clone_dir.exists()
 
     def test_find_cuda_files_rejects_bad_patterns_and_skips_symlinks(self, tmp_path: Path) -> None:
         repo_dir = tmp_path / "repo"
@@ -754,12 +793,12 @@ class TestPreReleaseHardeningW5:
         with pytest.raises(RuntimeError, match="Partial Basic Auth"):
             TestClient(mini).get("/ping")
 
-    def test_allow_unauthenticated_api_flag_controls_non_stub_access(
+    def test_allow_stub_sandbox_alone_does_not_bypass_auth(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("DEMO_BASIC_AUTH_USER", raising=False)
         monkeypatch.delenv("DEMO_BASIC_AUTH_PASS", raising=False)
-        monkeypatch.setenv("ALLOW_STUB_SANDBOX", "false")
+        monkeypatch.setenv("ALLOW_STUB_SANDBOX", "true")
         monkeypatch.delenv("ALLOW_UNAUTHENTICATED_API", raising=False)
 
         mini = FastAPI()
@@ -775,6 +814,7 @@ class TestPreReleaseHardeningW5:
         mini.add_middleware(BasicAuthMiddleware)
         client = TestClient(mini)
         assert client.get("/health").status_code == 200
+        # ALLOW_STUB_SANDBOX=true alone must still return 401
         assert client.get("/api/jobs").status_code == 401
 
         monkeypatch.setenv("ALLOW_UNAUTHENTICATED_API", "true")
@@ -802,14 +842,22 @@ class TestPreReleaseHardeningW5:
         assert sum(p.stat().st_size for p in byte_capped) <= 150
 
     @pytest.mark.asyncio
-    async def test_sandbox_compile_rejects_arbitrary_include_dirs(
+    async def test_sandbox_compile_rejects_arbitrary_and_cross_job_include_dirs(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        import tempfile
-
         from crossfire.sandbox.compiler import SandboxClient
 
-        client = SandboxClient()
+        job_a_work = tmp_path / "job_a_work"
+        job_a_work.mkdir()
+        job_a_repo = tmp_path / "job_a_repo"
+        job_a_inc = job_a_repo / "include"
+        job_a_inc.mkdir(parents=True)
+
+        # Sibling directory under /tmp (simulating another job's directory)
+        job_b_inc = tmp_path / "job_b_repo" / "include"
+        job_b_inc.mkdir(parents=True)
+
+        client = SandboxClient(sandbox_workdir=str(job_a_work))
 
         with pytest.raises(ValueError, match="outside permitted"):
             await client.compile("__global__ void k() {}", include_dirs=["/etc"])
@@ -817,35 +865,50 @@ class TestPreReleaseHardeningW5:
         with pytest.raises(ValueError, match="does not exist"):
             await client.compile("__global__ void k() {}", include_dirs=["/nonexistent_cf_dir_999"])
 
-        # Bare tempdir itself must not be mounted wholesale
-        with pytest.raises(ValueError, match="outside permitted"):
-            await client.compile("__global__ void k() {}", include_dirs=[tempfile.gettempdir()])
-
-        # A file rather than a directory must be rejected
-        not_a_dir = tmp_path / "header.cuh"
-        not_a_dir.write_text("#pragma once\n")
-        with pytest.raises(ValueError, match="not a directory"):
-            await client.compile("__global__ void k() {}", include_dirs=[str(not_a_dir)])
-
-        # Symlink inside tmp_path pointing outside permitted roots must be rejected
-        escape_link = tmp_path / "escape_inc"
-        escape_link.symlink_to("/etc")
-        with pytest.raises(ValueError, match="outside permitted"):
-            await client.compile("__global__ void k() {}", include_dirs=[str(escape_link)])
-
-        # Explicit allowed_include_roots outside tempdir is rejected unless explicitly whitelisted
-        workspace_samples = Path(__file__).resolve().parent.parent.parent / "samples" / "cuda"
+        # Sibling /tmp directory outside job_a_work and allowed_include_roots MUST be rejected
         with pytest.raises(ValueError, match="outside permitted"):
             await client.compile(
                 "__global__ void k() {}",
-                include_dirs=[str(workspace_samples)],
+                include_dirs=[str(job_b_inc)],
+                allowed_include_roots=[str(job_a_repo)],
             )
 
+        # A file rather than a directory must be rejected
+        not_a_dir = job_a_repo / "header.cuh"
+        not_a_dir.write_text("#pragma once\n")
+        with pytest.raises(ValueError, match="not a directory"):
+            await client.compile(
+                "__global__ void k() {}",
+                include_dirs=[str(not_a_dir)],
+                allowed_include_roots=[str(job_a_repo)],
+            )
+
+        # Symlink inside job_a_repo pointing to sibling job_b or /etc must be rejected
+        escape_link = job_a_repo / "escape_inc"
+        escape_link.symlink_to("/etc")
+        with pytest.raises(ValueError, match="outside permitted"):
+            await client.compile(
+                "__global__ void k() {}",
+                include_dirs=[str(escape_link)],
+                allowed_include_roots=[str(job_a_repo)],
+            )
+
+        # Explicit allowed_include_roots (current job's repo) passes validation cleanly
         monkeypatch.setenv("ALLOW_STUB_SANDBOX", "true")
         res = await client.compile(
             "__global__ void k() {}",
-            include_dirs=[str(workspace_samples)],
-            allowed_include_roots=[str(workspace_samples.parent)],
+            include_dirs=[str(job_a_inc)],
+            allowed_include_roots=[str(job_a_repo)],
         )
         assert res.success is False
         assert "STUB MODE" in (res.errors or "")
+
+        # Directory inside client.sandbox_workdir also passes validation cleanly
+        work_inc = job_a_work / "headers"
+        work_inc.mkdir()
+        res2 = await client.compile(
+            "__global__ void k() {}",
+            include_dirs=[str(work_inc)],
+        )
+        assert res2.success is False
+        assert "STUB MODE" in (res2.errors or "")

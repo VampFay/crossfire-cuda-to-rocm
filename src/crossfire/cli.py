@@ -235,6 +235,7 @@ def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
                     force_remote=args.provider not in ("auto", "vllm", "ollama"),
                     max_iterations=args.max_iters,
                     include_dirs=include_dirs,
+                    allowed_include_roots=[str(source_dir)],
                 )
             )
             translated_code = result.translated_code or ""

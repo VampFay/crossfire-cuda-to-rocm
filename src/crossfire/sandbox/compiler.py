@@ -370,11 +370,10 @@ class SandboxClient:
         include_dirs: Sequence[str | Path] | None,
         allowed_include_roots: Sequence[str | Path] | None = None,
     ) -> list[Path]:
-        """Validate include_dirs are real directories inside allowed sandbox/temp roots."""
+        """Validate include_dirs are real directories inside sandbox_workdir or allowed_include_roots."""
         if not include_dirs:
             return []
 
-        temp_root = Path(tempfile.gettempdir()).resolve()
         explicit_roots: list[Path] = list(self.allowed_include_roots)
         work_root = self.sandbox_workdir or (settings.sandbox_workdir or "").strip()
         if work_root:
@@ -394,11 +393,9 @@ class SandboxClient:
             if not resolved.is_dir():
                 raise ValueError(f"Include path is not a directory: {raw!r}")
 
-            in_temp_subdir = resolved != temp_root and resolved.is_relative_to(temp_root)
-            in_explicit = any(resolved.is_relative_to(root) for root in explicit_roots)
-            if not (in_temp_subdir or in_explicit):
+            if not any(resolved.is_relative_to(root) for root in explicit_roots):
                 raise ValueError(
-                    f"Include directory {raw!r} is outside permitted sandbox/temp roots."
+                    f"Include directory {raw!r} is outside permitted sandbox_workdir / allowed_include_roots."
                 )
             validated.append(resolved)
 

@@ -501,12 +501,14 @@ async def compile_node(
     sandbox = SandboxClient()
     configurable = (config or {}).get("configurable") or {}
     include_dirs = configurable.get("include_dirs") or []
+    allowed_include_roots = configurable.get("allowed_include_roots") or []
     hip_filename = state["filename"].replace(".cu", ".hip")
     if include_dirs:
         result = await sandbox.compile(
             translated_code,
             filename=hip_filename,
             include_dirs=include_dirs,
+            allowed_include_roots=allowed_include_roots,
         )
     else:
         result = await sandbox.compile(
