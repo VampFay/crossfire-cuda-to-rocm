@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = Field(default="", description="Google Gemini API key")
     gemini_model: str = "gemini-2.5-flash"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    gemini_max_tokens: int = 8192
 
     # ---- OpenRouter ----
     openrouter_api_key: str = Field(default="", description="OpenRouter API key")

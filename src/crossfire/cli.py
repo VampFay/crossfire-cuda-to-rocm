@@ -257,6 +257,8 @@ def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
                 "status": result.status.value,
                 "verification_level": result.verification_level.value,
             }
+            if result.error:
+                meta["error"] = result.error
 
         out_hip = out_root / rel_path.with_suffix(".hip")
         if translated_code:
@@ -340,6 +342,8 @@ def _handle_port(args: argparse.Namespace) -> int:
             "cost_usd": result.total_cost_usd,
             "stub_mode": result.stub_mode,
         }
+        if result.error:
+            summary["error"] = result.error
 
     if translated_code:
         _write_output(translated_code, out_target)

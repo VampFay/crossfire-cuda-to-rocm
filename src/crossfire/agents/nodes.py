@@ -42,6 +42,25 @@ _DIAGNOSTIC_NO_COL_RE = re.compile(
     r"^(?P<file>[^:\n]+):(?P<line>\d+):\s*"
     r"(?P<severity>fatal error|error|warning|note):\s*(?P<message>.+)$"
 )
+_STATIC_AUDIT_HEADER = "## Static Portability Audit Findings (Must Fix for CDNA)"
+
+
+def _build_static_audit_guidance(
+    source_code: str,
+    filename: str,
+    max_findings: int = 15,
+) -> str:
+    """Run the Wave64/CDNA static auditor in-process and format LLM guidance."""
+    from crossfire.analyzers.wave64_auditor import audit_source
+
+    findings = audit_source(source_code, filename=filename, target="cdna")
+    if not findings:
+        return ""
+    lines = [
+        f"- [{f.rule_id}] line {f.line}: {f.message} -> {f.suggestion}"
+        for f in findings[:max_findings]
+    ]
+    return f"{_STATIC_AUDIT_HEADER}\n" + "\n".join(lines)
 
 
 def _enforce_budget(
@@ -401,6 +420,14 @@ async def translate_node(
             rag_context = ""
 
     cuda_source_for_llm = state["cuda_source"]
+    if _STATIC_AUDIT_HEADER not in rag_context:
+        audit_section = _build_static_audit_guidance(
+            cuda_source_for_llm,
+            state["filename"],
+        )
+        if audit_section:
+            rag_context = f"{rag_context}\n\n{audit_section}" if rag_context else audit_section
+
     repair_feedback = state.get("error_feedback") or ""
     compile_errors = (state.get("compile_result") or {}).get("errors")
     sandbox_unavailable = is_sandbox_unavailable_error(compile_errors)

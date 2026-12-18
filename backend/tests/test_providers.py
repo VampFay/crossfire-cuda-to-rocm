@@ -290,6 +290,11 @@ class TestOpenAICompatClient:
         assert client.base_url == expected_base_url
         assert client.model == expected_model
 
+    def test_gemini_default_max_tokens_accounts_for_thinking_budget(self) -> None:
+        assert settings.gemini_max_tokens == 8192
+        client = OpenAICompatClient(provider="gemini")
+        assert client.max_tokens == 8192
+
 
 class TestProviderRegistry:
     """Tests for ProviderRegistry resolution and factory behavior."""

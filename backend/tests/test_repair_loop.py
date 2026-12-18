@@ -13,7 +13,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from crossfire.agents.graph import run_agent
-from crossfire.agents.nodes import compile_node, diff_node, parse_compiler_diagnostics
+from crossfire.agents.nodes import (
+    compile_node,
+    diff_node,
+    parse_compiler_diagnostics,
+    translate_node,
+)
 from crossfire.agents.routing import ModelRouter
 from crossfire.agents.state import initial_state
 from crossfire.config import settings
@@ -24,6 +29,7 @@ from crossfire.models.fireworks_client import FireworksClient
 from crossfire.models.vllm_client import VLLMClient
 from crossfire.rag.retriever import RAGRetriever
 from crossfire.schemas import (
+    AnalysisResult,
     CompileResult,
     JobBudget,
     JobStatus,
@@ -478,6 +484,45 @@ class TestBudgetAndOscillation:
         assert llm_calls == 1
         assert len(result.iterations) == 1
         assert result.verification_level == VerificationLevel.TRANSLATED
+
+    @pytest.mark.asyncio
+    async def test_translate_node_injects_static_audit_cdna_guidance_for_texture_code(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tex_cuda = (
+            "#include <cuda_runtime.h>\n"
+            "__global__ void sample_tex(cudaTextureObject_t tex, float* out) {\n"
+            "    out[threadIdx.x] = tex2D<float>(tex, 0.5f, 0.5f);\n"
+            "}\n"
+        )
+        state = initial_state("audit-guided-1", tex_cuda, filename="tex_kernel.cu")
+        state["analysis"] = AnalysisResult(difficulty_score=0.5, kernel_count=1)
+
+        monkeypatch.setattr(
+            "crossfire.migration.hipify_adapter.hipify_file",
+            AsyncMock(return_value=None),
+        )
+        monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: ["// RAG base chunk"])
+
+        seen_kwargs: list[dict] = []
+
+        async def fake_translate(**kwargs) -> ModelResponse:
+            seen_kwargs.append(kwargs)
+            return ModelResponse(code="__global__ void sample_tex() {}", tokens_used=15, cost_usd=0.0)
+
+        mock_client = SimpleNamespace(translate=AsyncMock(side_effect=fake_translate))
+        monkeypatch.setattr(ModelRouter, "get_model", lambda self, choice: mock_client)
+
+        await translate_node(state)
+
+        assert len(seen_kwargs) == 1
+        ctx = seen_kwargs[0]["rag_context"]
+        assert "// RAG base chunk" in ctx
+        assert "## Static Portability Audit Findings (Must Fix for CDNA)" in ctx
+        assert "[CF-CDNA-001]" in ctx
+        assert "line 2:" in ctx or "line 3:" in ctx
+        assert "->" in ctx
+        assert "__HIP_NO_IMAGE_SUPPORT == 1" in (PROMPTS_DIR / "complex_semantic.txt").read_text()
 
 
 class TestModelClientsAndExtraction:
