@@ -233,7 +233,7 @@ app.include_router(ws_router, tags=["websocket"])
 
 
 # ============================================================
-# Standalone UI (served from backend/app/ui/index.html)
+# Standalone UI (served from src/crossfire/ui/index.html)
 # ============================================================
 
 @app.get("/ui", tags=["ui"])

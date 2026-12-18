@@ -29,6 +29,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -188,9 +189,23 @@ class SandboxClient:
     OUTPUT_BEGIN_MARKER = "===OUTPUT_BEGIN==="
     OUTPUT_END_MARKER = "===OUTPUT_END==="
 
-    def __init__(self, container: str | None = None, image: str | None = None):
+    def __init__(
+        self,
+        container: str | None = None,
+        image: str | None = None,
+        sandbox_workdir: str | None = None,
+        allowed_include_roots: Sequence[str | Path] | None = None,
+    ):
         self.container = container or settings.sandbox_container
         self.image = image or os.environ.get("SANDBOX_IMAGE", DEFAULT_SANDBOX_IMAGE)
+        self.sandbox_workdir = (
+            sandbox_workdir.strip()
+            if sandbox_workdir is not None
+            else (settings.sandbox_workdir or "").strip()
+        )
+        self.allowed_include_roots: list[Path] = [
+            Path(root).resolve() for root in (allowed_include_roots or ())
+        ]
         self._attestation_cache: dict[str, Any] | None = None
 
     # ============================================================
@@ -345,10 +360,49 @@ class SandboxClient:
 
     def _create_job_dir(self) -> str:
         """Create an isolated temporary job directory."""
-        work_root = (settings.sandbox_workdir or "").strip() or None
+        work_root = self.sandbox_workdir or (settings.sandbox_workdir or "").strip() or None
         if work_root:
             os.makedirs(work_root, exist_ok=True)
         return tempfile.mkdtemp(prefix="crossfire_job_", dir=work_root)
+
+    def _validate_include_dirs(
+        self,
+        include_dirs: Sequence[str | Path] | None,
+        allowed_include_roots: Sequence[str | Path] | None = None,
+    ) -> list[Path]:
+        """Validate include_dirs are real directories inside allowed sandbox/temp roots."""
+        if not include_dirs:
+            return []
+
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        explicit_roots: list[Path] = list(self.allowed_include_roots)
+        work_root = self.sandbox_workdir or (settings.sandbox_workdir or "").strip()
+        if work_root:
+            explicit_roots.append(Path(work_root).resolve())
+        for root in (allowed_include_roots or ()):
+            explicit_roots.append(Path(root).resolve())
+
+        validated: list[Path] = []
+        for raw in include_dirs:
+            raw_str = str(raw).strip()
+            if not raw_str:
+                raise ValueError(f"Invalid empty include_dir entry: {raw!r}")
+            try:
+                resolved = Path(raw_str).resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                raise ValueError(f"Include directory does not exist: {raw!r}") from exc
+            if not resolved.is_dir():
+                raise ValueError(f"Include path is not a directory: {raw!r}")
+
+            in_temp_subdir = resolved != temp_root and resolved.is_relative_to(temp_root)
+            in_explicit = any(resolved.is_relative_to(root) for root in explicit_roots)
+            if not (in_temp_subdir or in_explicit):
+                raise ValueError(
+                    f"Include directory {raw!r} is outside permitted sandbox/temp roots."
+                )
+            validated.append(resolved)
+
+        return validated
 
     def _build_docker_run_cmd(
         self,
@@ -417,9 +471,13 @@ class SandboxClient:
         filename: str = "translated.hip",
         include_dirs: list[str] | None = None,
         hip_platform: str | None = None,
+        allowed_include_roots: Sequence[str | Path] | None = None,
     ) -> CompileResult:
         """Compile HIP source inside an isolated ephemeral Docker container."""
         filename = _sanitize_filename(filename)
+        validated_includes = self._validate_include_dirs(
+            include_dirs, allowed_include_roots=allowed_include_roots
+        )
 
         if not self.is_available():
             msg = f"Sandbox container '{self.container}' not running."
@@ -446,10 +504,9 @@ class SandboxClient:
             linker_flags = _detect_linker_flags(hip_source)
             extra_ro_mounts: list[tuple[str, str]] = []
             include_flags: list[str] = []
-            for idx, inc_dir in enumerate(include_dirs or []):
-                resolved = str(Path(inc_dir).resolve())
+            for idx, resolved_inc in enumerate(validated_includes):
                 container_inc = f"/work_inc_{idx}"
-                extra_ro_mounts.append((self._resolve_host_job_dir(resolved), container_inc))
+                extra_ro_mounts.append((self._resolve_host_job_dir(str(resolved_inc)), container_inc))
                 include_flags.extend(["-I", container_inc])
 
             if platform == "nvidia":
@@ -616,6 +673,7 @@ class SandboxClient:
         filename: str = "translated.hip",
         include_dirs: list[str] | None = None,
         hip_platform: str | None = None,
+        allowed_include_roots: Sequence[str | Path] | None = None,
     ) -> CompileResult:
         """Compile directly using local hipcc. Requires ALLOW_UNSAFE_LOCAL_EXEC=true."""
         if not self._allow_unsafe_local_exec():
@@ -627,6 +685,9 @@ class SandboxClient:
             return CompileResult(success=False, errors=msg)
 
         filename = _sanitize_filename(filename)
+        validated_includes = self._validate_include_dirs(
+            include_dirs, allowed_include_roots=allowed_include_roots
+        )
         job_id = uuid.uuid4().hex[:8]
         job_dir = self._create_job_dir()
         src_path = os.path.join(job_dir, f"{job_id}_{filename}")
@@ -641,8 +702,8 @@ class SandboxClient:
             platform = (hip_platform or settings.hip_platform or "amd").strip().lower()
             linker_flags = _detect_linker_flags(hip_source)
             include_flags: list[str] = []
-            for inc_dir in (include_dirs or []):
-                include_flags.extend(["-I", str(Path(inc_dir).resolve())])
+            for resolved_inc in validated_includes:
+                include_flags.extend(["-I", str(resolved_inc)])
 
             if platform == "nvidia":
                 compiler_flags = ["-O2", *include_flags, *linker_flags, "-Wno-unused-result"]

@@ -714,3 +714,138 @@ class TestUIHardening:
         assert "escapeHtml(a.hipcc_version" in html
         assert "escapeHtml(d.mismatched_keys" in html
         assert "createTextNode" in html
+
+
+# ============================================================
+# 8. Pre-release hardening: partial auth, repo caps, include_dirs
+# ============================================================
+
+
+class TestPreReleaseHardeningW5:
+    """Verify partial auth fails closed, repo cloner caps hold, and include_dirs are validated."""
+
+    def test_partial_basic_auth_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from crossfire.middleware.basic_auth import (
+            is_basic_auth_enabled,
+            verify_basic_auth_header,
+        )
+
+        # User set without password -> fail closed everywhere
+        monkeypatch.setenv("DEMO_BASIC_AUTH_USER", "only_user")
+        monkeypatch.delenv("DEMO_BASIC_AUTH_PASS", raising=False)
+        assert is_basic_auth_enabled() is True
+        assert verify_basic_auth_header(_basic_header("only_user", "")["Authorization"]) is False
+
+        mini = FastAPI()
+
+        @mini.get("/ping")
+        async def ping():
+            return {"ok": True}
+
+        mini.add_middleware(BasicAuthMiddleware)
+        with pytest.raises(RuntimeError, match="Partial Basic Auth"):
+            TestClient(mini).get("/ping")
+
+        # Password set without user -> also fails closed
+        monkeypatch.delenv("DEMO_BASIC_AUTH_USER", raising=False)
+        monkeypatch.setenv("DEMO_BASIC_AUTH_PASS", "only_pass")
+        assert is_basic_auth_enabled() is True
+        assert verify_basic_auth_header(_basic_header("", "only_pass")["Authorization"]) is False
+        with pytest.raises(RuntimeError, match="Partial Basic Auth"):
+            TestClient(mini).get("/ping")
+
+    def test_allow_unauthenticated_api_flag_controls_non_stub_access(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DEMO_BASIC_AUTH_USER", raising=False)
+        monkeypatch.delenv("DEMO_BASIC_AUTH_PASS", raising=False)
+        monkeypatch.setenv("ALLOW_STUB_SANDBOX", "false")
+        monkeypatch.delenv("ALLOW_UNAUTHENTICATED_API", raising=False)
+
+        mini = FastAPI()
+
+        @mini.get("/health")
+        async def health():
+            return {"ok": True}
+
+        @mini.get("/api/jobs")
+        async def list_jobs():
+            return []
+
+        mini.add_middleware(BasicAuthMiddleware)
+        client = TestClient(mini)
+        assert client.get("/health").status_code == 200
+        assert client.get("/api/jobs").status_code == 401
+
+        monkeypatch.setenv("ALLOW_UNAUTHENTICATED_API", "true")
+        assert client.get("/api/jobs").status_code == 200
+
+    def test_repo_cloner_enforces_file_count_and_total_bytes_caps(self, tmp_path: Path) -> None:
+        assert repo_cloner.MAX_REPO_FILES == 200
+        assert repo_cloner.MAX_TOTAL_SOURCE_BYTES == 10 * 1024 * 1024
+
+        repo_dir = tmp_path / "big_repo"
+        repo_dir.mkdir()
+        for idx in range(205):
+            (repo_dir / f"kernel_{idx:03d}.cu").write_text("__global__ void k() {}\n")
+
+        capped = repo_cloner.find_cuda_files(repo_dir, "**/*.cu")
+        assert len(capped) == 200
+
+        byte_repo = tmp_path / "byte_repo"
+        byte_repo.mkdir()
+        for idx in range(5):
+            (byte_repo / f"chunk_{idx}.cu").write_bytes(b"a" * 60)
+
+        byte_capped = repo_cloner.find_cuda_files(byte_repo, "**/*.cu", max_total_bytes=150)
+        assert len(byte_capped) == 2
+        assert sum(p.stat().st_size for p in byte_capped) <= 150
+
+    @pytest.mark.asyncio
+    async def test_sandbox_compile_rejects_arbitrary_include_dirs(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import tempfile
+
+        from crossfire.sandbox.compiler import SandboxClient
+
+        client = SandboxClient()
+
+        with pytest.raises(ValueError, match="outside permitted"):
+            await client.compile("__global__ void k() {}", include_dirs=["/etc"])
+
+        with pytest.raises(ValueError, match="does not exist"):
+            await client.compile("__global__ void k() {}", include_dirs=["/nonexistent_cf_dir_999"])
+
+        # Bare tempdir itself must not be mounted wholesale
+        with pytest.raises(ValueError, match="outside permitted"):
+            await client.compile("__global__ void k() {}", include_dirs=[tempfile.gettempdir()])
+
+        # A file rather than a directory must be rejected
+        not_a_dir = tmp_path / "header.cuh"
+        not_a_dir.write_text("#pragma once\n")
+        with pytest.raises(ValueError, match="not a directory"):
+            await client.compile("__global__ void k() {}", include_dirs=[str(not_a_dir)])
+
+        # Symlink inside tmp_path pointing outside permitted roots must be rejected
+        escape_link = tmp_path / "escape_inc"
+        escape_link.symlink_to("/etc")
+        with pytest.raises(ValueError, match="outside permitted"):
+            await client.compile("__global__ void k() {}", include_dirs=[str(escape_link)])
+
+        # Explicit allowed_include_roots outside tempdir is rejected unless explicitly whitelisted
+        workspace_samples = Path(__file__).resolve().parent.parent.parent / "samples" / "cuda"
+        with pytest.raises(ValueError, match="outside permitted"):
+            await client.compile(
+                "__global__ void k() {}",
+                include_dirs=[str(workspace_samples)],
+            )
+
+        monkeypatch.setenv("ALLOW_STUB_SANDBOX", "true")
+        res = await client.compile(
+            "__global__ void k() {}",
+            include_dirs=[str(workspace_samples)],
+            allowed_include_roots=[str(workspace_samples.parent)],
+        )
+        assert res.success is False
+        assert "STUB MODE" in (res.errors or "")

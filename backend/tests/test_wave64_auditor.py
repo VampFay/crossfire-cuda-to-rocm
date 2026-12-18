@@ -685,6 +685,60 @@ class TestNewWave64AndDomainRules:
         assert len(findings) == 2
         assert all(f.severity == "warning" for f in findings)
 
+    def test_target_rdna_skips_wave64_only_rules_and_all_annotates_cdna_wave64(self):
+        src = (
+            "#define WARP_SIZE 32\n"
+            "__global__ void w32_kernel(int *out, int p) {\n"
+            "    int val = threadIdx.x;\n"
+            "    uint32_t m = __ballot_sync(0xFFFFFFFF, p);\n"
+            "    int bits = __popc(m);\n"
+            "    uint32_t lane_bit = (1u << (threadIdx.x & 31));\n"
+            "    for (int offset = 16; offset > 0; offset >>= 1) {\n"
+            "        val += __shfl_down_sync(0xFFFFFFFF, val, offset);\n"
+            "    }\n"
+            "    __syncwarp(0x0000FFFF);\n"
+            "    out[threadIdx.x] = val + bits + (int)lane_bit;\n"
+            "}\n"
+        )
+        rdna_findings = audit_source(src, "wave32.cu", target="rdna")
+        rdna_ids = {f.rule_id for f in rdna_findings}
+        for w64_rule in (
+            "CF-W64-001",
+            "CF-W64-002",
+            "CF-W64-003",
+            "CF-W64-004",
+            "CF-W64-005",
+            "CF-W64-006",
+        ):
+            assert w64_rule not in rdna_ids
+        assert "CF-W64-007" in rdna_ids
+
+        cdna_findings = audit_source(src, "wave32.cu", target="cdna")
+        cdna_ids = {f.rule_id for f in cdna_findings}
+        assert {
+            "CF-W64-001",
+            "CF-W64-002",
+            "CF-W64-003",
+            "CF-W64-004",
+            "CF-W64-005",
+            "CF-W64-006",
+            "CF-W64-007",
+        }.issubset(cdna_ids)
+
+        all_findings = audit_source(src, "wave32.cu", target="all")
+        assert all(
+            "(CDNA Wave64)" in f.message
+            for f in all_findings
+            if f.rule_id in {
+                "CF-W64-001",
+                "CF-W64-002",
+                "CF-W64-003",
+                "CF-W64-004",
+                "CF-W64-005",
+                "CF-W64-006",
+            }
+        )
+
 
 # ============================================================
 # Config Loading & Lightweight Import Tests

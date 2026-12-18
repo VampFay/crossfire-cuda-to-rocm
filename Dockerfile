@@ -19,18 +19,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rocalution-dev hipfft-dev hiprand-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# ---- Python dependencies ----
+# ---- Python package & dependencies ----
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
-
-# ---- Application code ----
+COPY pyproject.toml README.md LICENSE ./
 COPY src/ ./src/
 COPY samples/ ./samples/
 
-WORKDIR /app
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir ".[server]"
 
 # ---- Non-root user ----
 RUN groupadd --gid 10001 crossfire && \
@@ -41,8 +38,7 @@ USER crossfire
 
 # ---- Environment ----
 # MI300X is gfx942 — NO HSA_OVERRIDE_GFX_VERSION needed (that's for MI100/MI200)
-ENV PYTHONPATH=/app/src \
-    PYTORCH_ROCM_ARCH=gfx942 \
+ENV PYTORCH_ROCM_ARCH=gfx942 \
     PYTHONUNBUFFERED=1
 
 # ---- Health check ----
