@@ -170,6 +170,47 @@ class TestAnthropicClient:
 
         assert attempts == 1
 
+    @pytest.mark.asyncio
+    async def test_repair_calls_keep_cached_system_blocks_byte_identical(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-cache-test")
+        seen_bodies: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_bodies.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={
+                    "content": [{"type": "text", "text": "```cpp\n__global__ void k() {}\n```"}],
+                    "usage": {"input_tokens": 200, "output_tokens": 20, "cache_read_input_tokens": 1800},
+                },
+            )
+
+        client = AnthropicClient(transport=httpx.MockTransport(handler))
+        try:
+            await client.translate(
+                cuda_source="__global__ void k() {}",
+                rag_context="Use warpSize for Wave64.",
+                error_feedback="error: use of undeclared identifier 'cudaMalloc' at line 4",
+            )
+            await client.translate(
+                cuda_source="__global__ void k() {}",
+                rag_context="Use warpSize for Wave64.",
+                error_feedback="error: expected ';' after expression at line 19",
+            )
+        finally:
+            await client.aclose()
+
+        assert len(seen_bodies) == 2
+        sys_1 = json.dumps(seen_bodies[0]["system"], sort_keys=True)
+        sys_2 = json.dumps(seen_bodies[1]["system"], sort_keys=True)
+        assert sys_1 == sys_2
+        assert "undeclared identifier" not in sys_1
+        assert "expected ';'" not in sys_2
+        assert "undeclared identifier" in seen_bodies[0]["messages"][0]["content"]
+        assert "expected ';'" in seen_bodies[1]["messages"][0]["content"]
+
 
 class TestOpenAICompatClient:
     """Tests for OpenAICompatClient across providers and Gemma system merging."""
