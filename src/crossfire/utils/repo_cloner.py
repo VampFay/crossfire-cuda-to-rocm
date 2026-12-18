@@ -18,6 +18,7 @@ from loguru import logger
 _SAFE_GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 MAX_REPO_FILES = 200
 MAX_TOTAL_SOURCE_BYTES = 10 * 1024 * 1024  # 10 MiB
+MAX_CLONED_DIR_BYTES = 50 * 1024 * 1024  # 50 MiB
 
 
 def _validate_github_segment(value: str, label: str) -> str:
@@ -64,13 +65,43 @@ def parse_github_url(url: str) -> tuple[str, str]:
     raise ValueError(f"Invalid GitHub URL: {url}")
 
 
+def _get_directory_size_bytes(directory: Path) -> int:
+    """Compute total regular-file byte size under ``directory`` without following symlinks."""
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(directory, followlinks=False):
+        for fname in filenames:
+            fp = Path(dirpath) / fname
+            if fp.is_symlink():
+                continue
+            try:
+                total += fp.lstat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _enforce_cloned_dir_limit(
+    clone_path: Path, max_bytes: int = MAX_CLONED_DIR_BYTES
+) -> int:
+    """Verify total cloned directory size stays within ``max_bytes``; cleanup immediately on breach."""
+    total_bytes = _get_directory_size_bytes(clone_path)
+    if total_bytes > max_bytes:
+        cleanup_repo(clone_path)
+        raise ValueError(
+            f"Cloned repository size ({total_bytes} bytes) exceeds "
+            f"MAX_CLONED_DIR_BYTES ({max_bytes} bytes)."
+        )
+    return total_bytes
+
+
 async def clone_repo(
     owner: str,
     repo: str,
     target_dir: Path | None = None,
     depth: int = 1,
+    max_cloned_dir_bytes: int = MAX_CLONED_DIR_BYTES,
 ) -> Path:
-    """Clone a GitHub repo (shallow clone)."""
+    """Clone a GitHub repo (shallow clone with blob size filter)."""
     owner = _validate_github_segment(owner, "owner")
     repo = _validate_github_segment(repo, "repo")
 
@@ -93,6 +124,7 @@ async def clone_repo(
         "core.symlinks=false",
         "--depth",
         str(depth),
+        "--filter=blob:limit=100k",
         "--",
         clone_url,
         str(clone_path),
@@ -120,6 +152,7 @@ async def clone_repo(
             error_msg = stderr.decode(errors="replace")
             raise RuntimeError(f"Git clone failed: {error_msg}")
 
+        _enforce_cloned_dir_limit(clone_path, max_bytes=max_cloned_dir_bytes)
         return clone_path
     except BaseException:
         if created_temp:
@@ -196,6 +229,7 @@ async def fetch_repo_contents(
     owner, repo = parse_github_url(repo_url)
     clone_path = await clone_repo(owner, repo)
     try:
+        _enforce_cloned_dir_limit(clone_path)
         cuda_files = find_cuda_files(clone_path, file_pattern)
 
         files_data = []

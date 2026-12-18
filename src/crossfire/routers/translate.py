@@ -239,11 +239,13 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
             if not rq_ok:
                 # Inline for dev (will block, but repo translation is less frequent)
                 from crossfire.agents.graph import run_agent
+                allowed_roots = [str(clone_path)] if clone_path and clone_path.exists() else []
                 result = await run_agent(
                     job_id=job_id,
                     cuda_source=file_info["source"],
                     filename=file_info["filename"],
                     include_dirs=include_dirs,
+                    allowed_include_roots=allowed_roots,
                 )
                 result.migration_plan = plan
                 await store.aset(job_id, result)

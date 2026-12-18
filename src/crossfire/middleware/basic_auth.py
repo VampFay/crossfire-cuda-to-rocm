@@ -27,8 +27,8 @@ def _env_flag(name: str) -> bool:
 
 
 def _unauthenticated_allowed() -> bool:
-    """Unauthenticated API access requires explicit opt-in or stub sandbox mode."""
-    return _env_flag("ALLOW_UNAUTHENTICATED_API") or _env_flag("ALLOW_STUB_SANDBOX")
+    """Unauthenticated API access requires explicit ALLOW_UNAUTHENTICATED_API=true."""
+    return _env_flag("ALLOW_UNAUTHENTICATED_API")
 
 
 def sanitize_log_value(value: str, max_len: int = 128) -> str:
@@ -51,8 +51,7 @@ def verify_basic_auth_header(auth_header: str | None) -> bool:
     """Verify an HTTP Authorization Basic header against configured env credentials.
 
     Fails closed when only one of DEMO_BASIC_AUTH_USER/PASS is set, or when
-    neither credential is set and ALLOW_UNAUTHENTICATED_API / ALLOW_STUB_SANDBOX
-    are not explicitly enabled.
+    neither credential is set and ALLOW_UNAUTHENTICATED_API is not enabled.
     """
     expected_user = os.environ.get("DEMO_BASIC_AUTH_USER", "")
     expected_pass = os.environ.get("DEMO_BASIC_AUTH_PASS", "")
@@ -98,8 +97,7 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
     """HTTP Basic Auth middleware.
 
     Fails closed if only one of DEMO_BASIC_AUTH_USER / DEMO_BASIC_AUTH_PASS is set,
-    or if no credentials are set unless ALLOW_UNAUTHENTICATED_API=true (or
-    ALLOW_STUB_SANDBOX=true in local test/dev runs).
+    or if no credentials are set unless ALLOW_UNAUTHENTICATED_API=true.
     """
 
     # Paths that don't require auth (health checks, etc.)
@@ -118,9 +116,7 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
         if self.enabled:
             logger.info(f"Basic auth enabled (user: {sanitize_log_value(self.username)})")
         elif _unauthenticated_allowed():
-            logger.warning(
-                "Basic auth disabled (ALLOW_UNAUTHENTICATED_API or ALLOW_STUB_SANDBOX is true)"
-            )
+            logger.warning("Basic auth disabled (ALLOW_UNAUTHENTICATED_API=true)")
         else:
             logger.warning(
                 "API authentication failing closed: set DEMO_BASIC_AUTH_USER/"
