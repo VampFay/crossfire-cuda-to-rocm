@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     # ---- App ----
     app_name: str = "Crossfire"
-    app_version: str = "1.0.0"
+    app_version: str = "1.0.0rc1"
     debug: bool = False
 
     # ---- Provider Routing ----
@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     # ---- Demo Auth ----
     demo_basic_auth_user: str = ""
     demo_basic_auth_pass: str = ""
+    allow_unauthenticated_api: bool = False
 
     @property
     def cors_origins_list(self) -> list[str]:

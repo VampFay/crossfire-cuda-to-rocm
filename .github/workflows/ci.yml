@@ -20,9 +20,13 @@ jobs:
       - run: ruff check .
 
   test:
-    name: Test
+    name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
     env:
       FIREWORKS_API_KEY: test
       ALLOW_STUB_FALLBACK: "true"
@@ -31,14 +35,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
       - name: Install package and dev dependencies
         run: pip install --no-cache-dir -e ".[dev]"
       - name: Run pytest
         run: python -m pytest backend/tests/ -v
 
   wheel:
-    name: Wheel Build & CLI Smoke Test
+    name: Wheel & Sdist CLI Smoke Test
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -51,10 +55,16 @@ jobs:
           pip install --no-cache-dir build twine
           python -m build
           twine check dist/*
-      - name: Install wheel in fresh venv and run crossfire audit
+      - name: Install wheel and sdist in separate clean venvs and run crossfire audit
         run: |
           python -m venv /tmp/wheel-test-venv
           /tmp/wheel-test-venv/bin/pip install --no-cache-dir dist/*.whl
           /tmp/wheel-test-venv/bin/crossfire --version
-          /tmp/wheel-test-venv/bin/crossfire audit "${GITHUB_WORKSPACE}/samples/cuda/" --format sarif --fail-on none > /tmp/crossfire.sarif
-          python -c "import json; d = json.load(open('/tmp/crossfire.sarif')); assert d['version'] == '2.1.0' and len(d['runs'][0]['results']) >= 4"
+          /tmp/wheel-test-venv/bin/crossfire audit "${GITHUB_WORKSPACE}/samples/cuda/" --format sarif --fail-on none > /tmp/crossfire-whl.sarif
+          python -c "import json; d = json.load(open('/tmp/crossfire-whl.sarif')); assert d['version'] == '2.1.0' and len(d['runs'][0]['results']) >= 4"
+
+          python -m venv /tmp/sdist-test-venv
+          /tmp/sdist-test-venv/bin/pip install --no-cache-dir dist/*.tar.gz
+          /tmp/sdist-test-venv/bin/crossfire --version
+          /tmp/sdist-test-venv/bin/crossfire audit "${GITHUB_WORKSPACE}/samples/cuda/" --format sarif --fail-on none > /tmp/crossfire-sdist.sarif
+          python -c "import json; d = json.load(open('/tmp/crossfire-sdist.sarif')); assert d['version'] == '2.1.0' and len(d['runs'][0]['results']) >= 4"
