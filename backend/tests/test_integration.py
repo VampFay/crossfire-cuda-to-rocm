@@ -26,8 +26,9 @@ from crossfire.schemas import CompileResult, JobStatus, RunResult, VerificationL
 # ============================================================
 
 @pytest.fixture
-def client():
-    """FastAPI test client."""
+def client(monkeypatch):
+    """FastAPI test client with explicit unauthenticated dev/test opt-in."""
+    monkeypatch.setenv("ALLOW_UNAUTHENTICATED_API", "true")
     return TestClient(app)
 
 

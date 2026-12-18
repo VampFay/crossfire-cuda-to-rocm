@@ -28,6 +28,7 @@ PROVIDER_CHOICES = (
     "ollama",
     "openai",
     "gemini",
+    "openrouter",
 )
 
 
@@ -234,6 +235,7 @@ def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
                     force_remote=args.provider not in ("auto", "vllm", "ollama"),
                     max_iterations=args.max_iters,
                     include_dirs=include_dirs,
+                    allowed_include_roots=[str(source_dir)],
                 )
             )
             translated_code = result.translated_code or ""
@@ -396,6 +398,10 @@ async def _run_verify(
 
     run_result = None
     diff_result = None
+    baseline_available = bool(baseline_outputs)
+    baseline_source: str | None = (
+        ("signed_artifact" if baseline_arg else "analytical") if baseline_available else None
+    )
 
     if compile_result.success and compile_result.binary_path:
         try:
@@ -416,25 +422,58 @@ async def _run_verify(
             if hasattr(sandbox, "_cleanup_files"):
                 sandbox._cleanup_files(compile_result.binary_path)
 
-        if run_result.success and baseline_outputs:
+        if run_result.success and baseline_available:
             diff_result = sandbox.diff(
                 run_result.outputs or {},
                 baseline_outputs,
                 threshold=settings.agent_diff_threshold,
-                baseline_source="signed_artifact" if baseline_arg else "analytical",
+                baseline_source=baseline_source or "analytical",
             )
 
-    verified = (
-        compile_result.success
-        and run_result is not None
-        and run_result.success
-        and (diff_result.success if baseline_outputs else True)
+    compile_success = bool(compile_result.success)
+    execution_success = bool(run_result is not None and run_result.success)
+    differentially_verified = bool(
+        baseline_available and execution_success and diff_result is not None and diff_result.success
     )
+    verified = (
+        compile_success
+        and execution_success
+        and (differentially_verified if baseline_available else True)
+    )
+
+    if not compile_success:
+        verification_level = "failed"
+        verification_summary = "Verification failed during hipcc compilation."
+    elif not execution_success:
+        verification_level = "compiled"
+        verification_summary = "Compiled cleanly, but kernel execution failed."
+    elif baseline_available and differentially_verified:
+        verification_level = "differentially_verified"
+        verification_summary = (
+            f"Compiled, executed, and differentially verified against {baseline_source} baseline."
+        )
+    elif baseline_available:
+        verification_level = "failed"
+        verification_summary = (
+            f"Compiled and executed, but differential verification against {baseline_source} baseline failed."
+        )
+    else:
+        verification_level = "executed"
+        verification_summary = (
+            "Compiled and executed without a baseline (differential verification was NOT performed)."
+        )
 
     payload: dict[str, Any] = {
         "file": str(hip_path),
         "arch": arch,
         "success": verified,
+        "compile_success": compile_success,
+        "execution_success": execution_success,
+        "baseline_available": baseline_available,
+        "baseline_source": baseline_source,
+        "differentially_verified": differentially_verified,
+        "verification_level": verification_level,
+        "verification_summary": verification_summary,
         "compile": compile_result.model_dump(mode="json"),
         "run": run_result.model_dump(mode="json") if run_result is not None else None,
         "diff": diff_result.model_dump(mode="json") if diff_result is not None else None,
@@ -454,6 +493,9 @@ def _handle_verify(args: argparse.Namespace) -> int:
 
     payload, verified = asyncio.run(
         _run_verify(hip_path, args.baseline, args.arch, args.hip_platform)
+    )
+    sys.stderr.write(
+        f"[{payload['verification_level']}] {payload['verification_summary']}\n"
     )
     sys.stdout.write(json.dumps(payload, indent=2) + "\n")
     return 0 if verified else 1

@@ -15,7 +15,7 @@ import re
 import tomllib
 from bisect import bisect_right
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -23,6 +23,14 @@ Severity = Literal["error", "warning", "info"]
 TargetArch = Literal["cdna", "rdna", "all"]
 
 _VALID_TARGETS: frozenset[str] = frozenset({"cdna", "rdna", "all"})
+_W64_CDNA_ONLY_RULES: frozenset[str] = frozenset({
+    "CF-W64-001",
+    "CF-W64-002",
+    "CF-W64-003",
+    "CF-W64-004",
+    "CF-W64-005",
+    "CF-W64-006",
+})
 _TARGET_SUFFIXES = frozenset({".cu", ".cuh", ".h", ".cpp"})
 _TARGET_FILENAMES = frozenset({"CMakeLists.txt", "Makefile", "setup.py"})
 _BUILD_FILENAMES = frozenset({"CMakeLists.txt", "Makefile", "setup.py"})
@@ -2077,6 +2085,9 @@ def audit_source(
 
     norm_target = _normalize_target(target)
     norm_ignores = frozenset(r.strip().upper() for r in (ignore_rules or ()) if r.strip())
+    effective_ignores = (
+        norm_ignores | _W64_CDNA_ONLY_RULES if norm_target == "rdna" else norm_ignores
+    )
     line_index = _LineIndex(source)
     suppressed_lines = _extract_suppressed_lines(source)
     cuda_only_lines = _find_cuda_only_lines(source) if not _is_build_file(filename) else set()
@@ -2092,7 +2103,7 @@ def audit_source(
             findings,
             seen,
             suppressed_lines=suppressed_lines,
-            ignore_rules=norm_ignores,
+            ignore_rules=effective_ignores,
             cuda_only_lines=cuda_only_lines,
         )
 
@@ -2104,9 +2115,17 @@ def audit_source(
         seen,
         target=norm_target,
         suppressed_lines=suppressed_lines,
-        ignore_rules=norm_ignores,
+        ignore_rules=effective_ignores,
         cuda_only_lines=cuda_only_lines,
     )
+
+    if norm_target == "all":
+        findings = [
+            replace(f, message=f"{f.message} (CDNA Wave64)")
+            if f.rule_id in _W64_CDNA_ONLY_RULES and "(CDNA Wave64)" not in f.message
+            else f
+            for f in findings
+        ]
 
     findings.sort(key=lambda f: (f.file, f.line, f.column, f.rule_id))
     return findings
@@ -2278,6 +2297,11 @@ def format_sarif(findings: list[AuditFinding]) -> str:
             result_obj["ruleIndex"] = rule_index[f.rule_id]
         results.append(result_obj)
 
+    try:
+        from crossfire import __version__ as _driver_version
+    except ImportError:
+        _driver_version = "1.0.0rc1"
+
     sarif = {
         "$schema": _SARIF_SCHEMA,
         "version": "2.1.0",
@@ -2286,7 +2310,7 @@ def format_sarif(findings: list[AuditFinding]) -> str:
                 "tool": {
                     "driver": {
                         "name": "Crossfire Wave64 Auditor",
-                        "version": "1.0.0",
+                        "version": _driver_version,
                         "rules": rules,
                     }
                 },

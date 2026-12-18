@@ -78,14 +78,28 @@ runs:
         else
           CHANGED=""
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
-            git fetch --no-tags --depth=1 origin "$BASE_REF" 2>/dev/null || true
-            CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- '*.cu' '*.cuh' 2>/dev/null || true)
+            if ! git fetch --no-tags --depth=1 origin "$BASE_REF"; then
+              echo "::error::Failed to fetch base ref 'origin/${BASE_REF}'. Ensure actions/checkout uses 'fetch-depth: 0' or pass the 'path' input explicitly." >&2
+              exit 1
+            fi
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- '*.cu' '*.cuh'); then
+              echo "::error::git diff against 'origin/${BASE_REF}...HEAD' failed (likely shallow clone missing merge base). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
+              exit 1
+            fi
           elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "${BEFORE_SHA}..${CURRENT_SHA}" -- '*.cu' '*.cuh' 2>/dev/null || true)
-          fi
-
-          if [ -z "$CHANGED" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-            CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB HEAD~1 HEAD -- '*.cu' '*.cuh' 2>/dev/null || true)
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "${BEFORE_SHA}..${CURRENT_SHA}" -- '*.cu' '*.cuh'); then
+              echo "::error::git diff '${BEFORE_SHA}..${CURRENT_SHA}' failed (likely shallow clone missing base commit). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
+              exit 1
+            fi
+          else
+            if ! git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              echo "::error::Cannot determine changed files from shallow clone (HEAD~1 unavailable). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
+              exit 1
+            fi
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB HEAD~1 HEAD -- '*.cu' '*.cuh'); then
+              echo "::error::git diff 'HEAD~1 HEAD' failed. Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
+              exit 1
+            fi
           fi
 
           while IFS= read -r file; do

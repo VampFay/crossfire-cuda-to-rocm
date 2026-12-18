@@ -10,6 +10,10 @@ Frontend polls GET /api/jobs/{job_id} or subscribes to:
 """
 from __future__ import annotations
 
+import contextlib
+import os
+import shutil
+import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -149,6 +153,63 @@ async def translate_sync(request: TranslateRequest) -> TranslationResult:
         raise HTTPException(status_code=500, detail="Translation failed") from e
 
 
+_HEADER_SUFFIXES = frozenset({".cuh", ".h", ".hpp"})
+_SNAPSHOT_SKIP_DIRS = frozenset({".git", "node_modules", "build", "dist", ".cache"})
+
+
+def _create_header_snapshot(clone_path: Path) -> str | None:
+    """Copy repo headers (.cuh/.h/.hpp) into an isolated per-batch snapshot directory.
+
+    Preserves relative subdirectory layout, skips symlinks, and caps copied size at
+    ``MAX_TOTAL_SOURCE_BYTES``. Returns ``None`` if no headers are present.
+    """
+    from crossfire.utils.repo_cloner import MAX_TOTAL_SOURCE_BYTES
+
+    clone_root = clone_path.resolve()
+    header_files: list[tuple[Path, Path]] = []
+    total_bytes = 0
+
+    for dirpath, dirnames, filenames in os.walk(clone_path, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SNAPSHOT_SKIP_DIRS)
+        for fname in sorted(filenames):
+            src = Path(dirpath) / fname
+            if src.is_symlink() or src.suffix.lower() not in _HEADER_SUFFIXES:
+                continue
+            try:
+                resolved = src.resolve(strict=True)
+            except OSError:
+                continue
+            if not resolved.is_relative_to(clone_root) or not resolved.is_file():
+                continue
+            try:
+                size = resolved.stat().st_size
+            except OSError:
+                continue
+            if total_bytes + size > MAX_TOTAL_SOURCE_BYTES:
+                logger.warning(
+                    f"Header snapshot reached MAX_TOTAL_SOURCE_BYTES ({MAX_TOTAL_SOURCE_BYTES}); stopping."
+                )
+                break
+            header_files.append((resolved, resolved.relative_to(clone_root)))
+            total_bytes += size
+        else:
+            continue
+        break
+
+    if not header_files:
+        return None
+
+    work_root = (settings.sandbox_workdir or "").strip() or None
+    if work_root:
+        os.makedirs(work_root, exist_ok=True)
+    snap_dir = Path(tempfile.mkdtemp(prefix="crossfire_inc_", dir=work_root))
+    for src, rel in header_files:
+        dst = snap_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+    return str(snap_dir)
+
+
 @router.post("/translate-repo")
 async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
     """Translate an entire GitHub repository (batch)."""
@@ -167,6 +228,14 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
     logger.info(f"Repo translate request: batch={batch_id}, repo={owner}/{repo}")
 
     repo_data: dict[str, Any] | None = None
+    snapshot_dir: str | None = None
+    snapshot_prepared = False
+    batch_counter_seeded = False
+    batch_counter_key = f"crossfire:snapshot:{batch_id}:remaining"
+    rq_redis_conn = None
+    rq_enqueued_count = 0
+    ordered_count = 0
+
     try:
         repo_data = await fetch_repo_contents(request.repo_url, request.file_pattern)
 
@@ -196,6 +265,7 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
             repo_data["files"],
             key=lambda f: dag_rank.get(f.get("path", ""), len(dag)),
         )
+        ordered_count = len(ordered_files)
 
         store = get_job_store()
         job_ids = []
@@ -221,29 +291,50 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
             try:
                 import redis
                 from rq import Queue
-                redis_conn = redis.Redis.from_url(settings.redis_url, decode_responses=True)
-                queue = Queue("crossfire-queue", connection=redis_conn)
+
+                if rq_redis_conn is None:
+                    rq_redis_conn = redis.Redis.from_url(settings.redis_url, decode_responses=True)
+                    rq_redis_conn.ping()
+                queue = Queue("crossfire-queue", connection=rq_redis_conn)
+
+                if not snapshot_prepared and clone_path and clone_path.exists():
+                    snapshot_dir = _create_header_snapshot(clone_path)
+                    snapshot_prepared = True
+                if snapshot_dir and not batch_counter_seeded:
+                    rq_redis_conn.set(batch_counter_key, ordered_count, ex=86400)
+                    batch_counter_seeded = True
+
                 from crossfire.jobs.translate_task import translate_task
+
+                rq_include_dirs = [snapshot_dir] if snapshot_dir else None
+                rq_allowed_roots = [snapshot_dir] if snapshot_dir else None
                 queue.enqueue(
                     translate_task,
                     job_id=job_id,
                     cuda_source=file_info["source"],
                     filename=file_info["filename"],
+                    include_dirs=rq_include_dirs,
+                    allowed_include_roots=rq_allowed_roots,
+                    snapshot_dir=snapshot_dir,
+                    batch_id=batch_id if snapshot_dir else None,
                     job_timeout=300,
                     result_ttl=86400,
                 )
                 rq_ok = True
+                rq_enqueued_count += 1
             except Exception as e:  # noqa: BLE001
                 logger.debug(f"RQ enqueue failed ({e}), falling back to inline execution")
 
             if not rq_ok:
                 # Inline for dev (will block, but repo translation is less frequent)
                 from crossfire.agents.graph import run_agent
+                allowed_roots = [str(clone_path)] if clone_path and clone_path.exists() else []
                 result = await run_agent(
                     job_id=job_id,
                     cuda_source=file_info["source"],
                     filename=file_info["filename"],
                     include_dirs=include_dirs,
+                    allowed_include_roots=allowed_roots,
                 )
                 result.migration_plan = plan
                 await store.aset(job_id, result)
@@ -277,6 +368,23 @@ async def translate_repo(request: TranslateRepoRequest) -> dict[str, Any]:
                 cleanup_repo(parent)
             else:
                 cleanup_repo(clone_path)
+
+        if snapshot_dir:
+            if rq_enqueued_count == 0:
+                if batch_counter_seeded and rq_redis_conn is not None:
+                    with contextlib.suppress(Exception):
+                        rq_redis_conn.delete(batch_counter_key)
+                shutil.rmtree(snapshot_dir, ignore_errors=True)
+            elif batch_counter_seeded and rq_redis_conn is not None:
+                unscheduled = ordered_count - rq_enqueued_count
+                if unscheduled > 0:
+                    try:
+                        remaining = int(rq_redis_conn.decrby(batch_counter_key, unscheduled))
+                        if remaining <= 0:
+                            rq_redis_conn.delete(batch_counter_key)
+                            shutil.rmtree(snapshot_dir, ignore_errors=True)
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning(f"Failed to reconcile snapshot counter: {e}")
 
 
 @router.get("/samples")

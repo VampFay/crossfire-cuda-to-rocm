@@ -21,7 +21,7 @@ pip install -e ".[dev]"
 ruff check .
 
 # Run the backend test suite in stub mode (zero GPU / API keys needed)
-PYTHONPATH=backend FIREWORKS_API_KEY=test ALLOW_STUB_FALLBACK=true ALLOW_STUB_SANDBOX=true pytest backend/tests/ -v
+FIREWORKS_API_KEY=test ALLOW_STUB_FALLBACK=true ALLOW_STUB_SANDBOX=true pytest backend/tests/ -v
 
 # Try the zero-GPU Wave64 static auditor CLI
 crossfire audit samples/cuda/ --format terminal
