@@ -171,7 +171,22 @@ python benchmarks/run_oss_benchmark.py --output benchmarks/oss_audit_results.jso
 
 ---
 
-## 5. Hardware Validation (Pending Live ROCm Run)
+## 5. Real AMD ROCm `hipcc` Compilation Validation (`gfx942` & `gfx1100`)
+
+Executed automatically in GitHub Actions (`.github/workflows/rocm-compile.yml`) inside AMD's official `rocm/dev-ubuntu-24.04:7.2.4` container (`HIP 7.2.53211`, `AMD clang 22.0.0git roc-7.2.4`) with real `hipcc -c -x hip --offload-arch=<arch>` across all 23 `samples/cuda/*.cu` kernels (raw data: [`benchmarks/hipcc_compile_results.json`](hipcc_compile_results.json)):
+
+| Target Arch | Compiled Cleanly | Missing Optional Libs (`hipBLAS`/`Thrust`/`PyTorch`/`cuDNN`) | Real `hipcc` Errors | Caught Statically by Crossfire Before Compile |
+| :--- | ---: | ---: | ---: | :--- |
+| **`gfx942` (Instinct MI300X / CDNA3)** | **17 / 23** | 4 / 23 | 2 / 23 (`06_custom_reduce`, `19_textures`) | **2 / 2 (100%)** (`CF-W64-001/002`, `CF-CDNA-001`) |
+| **`gfx1100` (Radeon RX 7900 XTX / RDNA3)** | **17 / 23** | 4 / 23 | 2 / 23 (`06_custom_reduce`, `19_textures`) | `06_custom_reduce` (`CF-W64-001/002`) |
+
+Key validation highlight: on `gfx942`, real `hipcc` rejected `19_textures.cu` with `'tex2D<float, nullptr>' is unavailable: The image/texture API not supported on the device` — the exact CDNA3 failure Crossfire's zero-GPU static auditor predicts via `CF-CDNA-001`.
+
+> **Scope note:** This section verifies real AMD ROCm `hipcc` device+host compilation (`-c --offload-arch=gfx942` and `gfx1100`). Bare-metal AMD GPU kernel execution and differential output verification remain tracked separately in Section 6 below.
+
+---
+
+## 6. Bare-Metal GPU Execution Validation (Pending Live ROCm Hardware)
 
 Live GPU execution metrics are intentionally omitted until executed on physical AMD ROCm hardware (no stubbed or synthetic GPU numbers are reported here).
 
