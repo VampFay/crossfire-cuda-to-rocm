@@ -15,6 +15,7 @@ if str(BENCH_DIR) not in sys.path:
 from run_accuracy_benchmark import CORPUS, run_accuracy_benchmark
 from run_hardware_validation import main as hw_main
 from run_hipcc_compile_benchmark import (
+    _extract_error_excerpt,
     classify_compile_result,
 )
 from run_hipcc_compile_benchmark import (
@@ -261,3 +262,28 @@ class TestHipccCompileBenchmark:
             ]
         )
         assert rc_fail == 1
+
+    def test_extract_error_excerpt_prioritizes_error_lines_over_warnings(self) -> None:
+        noisy_stderr = (
+            "kernel.hip:10:5: warning: ignoring return value of type 'hipError_t' "
+            "declared with 'nodiscard' attribute [-Wunused-value]\n"
+            + ("    10 | hipMalloc(&p, 16);\n" * 15)
+            + "kernel.hip:42:12: error: use of undeclared identifier 'tex2D'\n"
+            "    42 | float v = tex2D<float>(tex, x, y);\n"
+        )
+        excerpt = _extract_error_excerpt(noisy_stderr, max_chars=300)
+        assert excerpt.startswith("kernel.hip:42:12: error:")
+        assert "tex2D" in excerpt
+        assert len(excerpt) <= 300
+
+        fatal_stderr = (
+            "a.hip:1:1: warning: unused variable\n"
+            "a.hip:5:10: fatal error: 'hipblas.h' file not found\n"
+        )
+        fatal_excerpt = _extract_error_excerpt(fatal_stderr, max_chars=300)
+        assert fatal_excerpt.startswith("a.hip:5:10: fatal error:")
+
+        assert _extract_error_excerpt("", max_chars=300) == ""
+        warn_only = "a.hip:1:1: warning: just a warning"
+        assert _extract_error_excerpt(warn_only, max_chars=300) == warn_only
+

@@ -51,16 +51,22 @@ def _build_static_audit_guidance(
     max_findings: int = 15,
 ) -> str:
     """Run the Wave64/CDNA static auditor in-process and format LLM guidance."""
-    from crossfire.analyzers.wave64_auditor import audit_source
+    try:
+        from crossfire.analyzers.wave64_auditor import audit_source
 
-    findings = audit_source(source_code, filename=filename, target="cdna")
-    if not findings:
+        findings = audit_source(source_code, filename=filename, target="cdna")
+        if not findings:
+            return ""
+        lines = [
+            f"- [{f.rule_id}] line {f.line}: {f.message} -> {f.suggestion}"
+            for f in findings[:max_findings]
+        ]
+        if len(findings) > max_findings:
+            lines.append(f"- ... and {len(findings) - max_findings} more findings")
+        return f"{_STATIC_AUDIT_HEADER}\n" + "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug(f"Static audit guidance skipped for {filename}: {exc}")
         return ""
-    lines = [
-        f"- [{f.rule_id}] line {f.line}: {f.message} -> {f.suggestion}"
-        for f in findings[:max_findings]
-    ]
-    return f"{_STATIC_AUDIT_HEADER}\n" + "\n".join(lines)
 
 
 def _enforce_budget(
@@ -250,7 +256,7 @@ def _detect_oscillation(
 
     current_model = state.get("model_used", ModelChoice.LOCAL)
     already_escalated = bool(state.get("escalated", False))
-    remote_available = bool(settings.fireworks_api_key)
+    remote_available = ModelRouter()._has_remote_provider()
 
     if current_model == ModelChoice.LOCAL and not already_escalated and remote_available:
         logger.warning(
@@ -474,20 +480,30 @@ async def translate_node(
     router = ModelRouter()
     analysis = state["analysis"]
     force_remote = state.get("force_remote", False)
-    if state.get("escalated") and settings.fireworks_api_key:
+    configurable = (config or {}).get("configurable") or {}
+    explicit_provider = configurable.get("provider")
+    if state.get("escalated") and router._has_remote_provider():
         model_choice = ModelChoice.REMOTE
     else:
         model_choice = router.route(analysis, force_remote=force_remote)
 
     logger.info(f"[{job_id}] Routing to: {model_choice.value}")
 
-    configurable = (config or {}).get("configurable") or {}
     runtime_usage = configurable.get("runtime_usage")
     if isinstance(runtime_usage, dict):
         runtime_usage["model_calls"] = runtime_usage.get("model_calls", 0) + 1
 
     start = time.time()
-    model = router.get_model(model_choice)
+    import inspect
+
+    if (
+        explicit_provider
+        and explicit_provider != "auto"
+        and "provider" in inspect.signature(router.get_model).parameters
+    ):
+        model = router.get_model(model_choice, provider=explicit_provider)
+    else:
+        model = router.get_model(model_choice)
     response = await model.translate(
         cuda_source=cuda_source_for_llm,
         rag_context=rag_context,

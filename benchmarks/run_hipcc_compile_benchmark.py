@@ -72,6 +72,24 @@ def _detect_hipcc_path(explicit: str | None) -> str:
     return shutil.which("hipcc") or "/opt/rocm/bin/hipcc"
 
 
+def _extract_error_excerpt(stderr_text: str, max_chars: int = 300) -> str:
+    """Extract a concise compiler error excerpt prioritizing ``error:``/``fatal error:`` lines."""
+    cleaned = (stderr_text or "").strip()
+    if not cleaned:
+        return ""
+    lines = cleaned.splitlines()
+    error_indices = [
+        idx
+        for idx, line in enumerate(lines)
+        if "fatal error:" in line.lower() or "error:" in line.lower()
+    ]
+    if error_indices:
+        first_idx = error_indices[0]
+        excerpt = "\n".join(lines[first_idx:]).strip()
+        return excerpt[:max_chars]
+    return cleaned[:max_chars]
+
+
 def _query_hipcc_version(hipcc_bin: str) -> str:
     """Query ``hipcc --version`` text."""
     proc = subprocess.run(
@@ -155,7 +173,7 @@ def _run_benchmark(
 
                 elapsed = round(time.perf_counter() - t0, 4)
                 status = classify_compile_result(rc, stderr_text)
-                error_excerpt = stderr_text.strip()[:300] if rc != 0 else ""
+                error_excerpt = _extract_error_excerpt(stderr_text, max_chars=300) if rc != 0 else ""
 
                 arch_results[arch] = {
                     "returncode": rc,

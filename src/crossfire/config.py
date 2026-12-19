@@ -118,6 +118,14 @@ class Settings(BaseSettings):
     def chroma_available(self) -> bool:
         return bool(self.chroma_host)
 
+    @field_validator("cors_origins")
+    @classmethod
+    def validate_cors_origins(cls, v: str) -> str:
+        origins = [o.strip() for o in v.split(",") if o.strip()]
+        if "*" in origins:
+            raise ValueError("Wildcard '*' is not allowed in cors_origins when credentials are enabled")
+        return v
+
     @field_validator("agent_routing_threshold")
     @classmethod
     def validate_threshold(cls, v: float) -> float:
