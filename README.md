@@ -1,11 +1,11 @@
 # Crossfire
 
 [![CI](https://github.com/VampFay/crossfire-cuda-to-rocm/actions/workflows/ci.yml/badge.svg)](https://github.com/VampFay/crossfire-cuda-to-rocm/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![ROCm 7.2+](https://img.shields.io/badge/ROCm-7.2+-red.svg)](https://rocm.docs.amd.com/)
 
-![Crossfire](assets/cover_image.png)
+![Crossfire](https://raw.githubusercontent.com/VampFay/crossfire-cuda-to-rocm/main/assets/cover_image.png)
 
 Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 static auditor** (ready for CI use, with SARIF 2.1.0 output and a GitHub Action), a **provider-agnostic LLM repair agent** (Beta, pending live MI300X ROCm CI validation; Anthropic Claude, Ollama, vLLM, Fireworks, OpenAI, Gemini, OpenRouter), and an **ephemeral Docker ROCm compile-run-diff sandbox** (Beta, pending live ROCm hardware CI).
 
@@ -21,7 +21,7 @@ Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 st
 
 ## Benchmarks & Static Precision
 
-See the full reproducible report in [benchmarks/BENCHMARKS.md](benchmarks/BENCHMARKS.md).
+See the full reproducible report in [benchmarks/BENCHMARKS.md](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/benchmarks/BENCHMARKS.md).
 
 | Benchmark Suite | Scope | Verified Result |
 |---|---|---|
@@ -29,7 +29,19 @@ See the full reproducible report in [benchmarks/BENCHMARKS.md](benchmarks/BENCHM
 | **50-Finding Manual OSS Precision Audit** (`vllm`, `faiss`, `cutlass`, `flash-attn`, `bitsandbytes`) | 50 sampled `--target cdna` findings (10/repo) checked against surrounding `#if` guards | **42/50 TP (`84.0%`)** initial -> **50/50 TP (`100.0%`)** after `BNB_HIP`/`USE_AMD_ROCM`/`__GFX9__`/`ROCM_VERSION` fixes |
 | **Head-to-Head vs `rocm-check` `0.2.1`** (`run_competitor_benchmark.py`) | Same 48-case kernel/build corpus (33 pos, 15 neg) | Hazard-specific recall: **Crossfire `33/33` (`100%`, `0/15` FPR)** vs **`rocm-check` `1/33` (`3.0%`)** (`14/15` `any_finding` FPR) |
 | **10-Repo OSS CUDA Sweep** (`run_oss_benchmark.py`) | `llama.cpp`, `flash-attention`, `bitsandbytes`, `faiss`, `vllm`, `xformers`, `pytorch/vision`, `cutlass`, `cupy`, `whisper.cpp` (**1,785 files**, **520,544 LOC**) | **1,306 findings** (`--target cdna`, `41.03s`) / **748 findings** (`--target rdna`, `39.33s`) |
+| **ROCm `hipcc` CI Compilation** ([`hipcc_compile_results.json`](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/benchmarks/hipcc_compile_results.json)) | 23 samples in `samples/cuda/` compiled with ROCm 7.2.4 `hipcc` (`gfx942` & `gfx1100`) | **17/23 compiled** on both `gfx942` & `gfx1100` (`4/23` missing optional lib, `2/23` `hipcc` errors — **2/2 `gfx942` errors caught statically**) |
 | **ROCm Hardware Execution** (`run_hardware_validation.py`) | 23 samples in `samples/cuda/` (`hipcc` + `rocminfo` + `crossfire verify`) | Pending live MI300X (`gfx942`) / RX 7900 XTX (`gfx1100`) run |
+
+### How Crossfire Compares
+
+| Tool | Primary Focus | Zero-GPU Static Audit | Wave64 / CDNA Kernel Rules | SARIF / Debt-Gating | Active Porting / Repair | Runtime Model |
+|---|---|---|---|---|---|---|
+| **Crossfire** | CUDA-to-ROCm kernel portability | Yes (`pip install crossfire-rocm`) | **16 rules** (`CF-W64-*`, `CF-CDNA-001`, `CF-FP8-001`, `CF-ARCH-001`) | Yes (SARIF 2.1.0 + `--baseline`) | HIPIFY + auditor-guided multi-provider LLM repair | Native HIP (source-level) |
+| **HIPIFY** | Mechanical API translation | No (translation tool) | No Wave64 / CDNA static audit | No | Deterministic API mapping | Native HIP (source-level) |
+| **`rocm-check`** | Repo-level readiness (Python/Docker/config) | Yes | Limited (no Wave64/CDNA/PTX/FP8 kernel rules) | No | Audit only | N/A |
+| **AMD MOAT (`amd/skills`)** | Agent skills / guided porting workflows | Prompt/skill driven | Guidance-based (not standalone SARIF CLI) | No | LLM agent workflows | Native HIP |
+| **ZLUDA** | Binary CUDA translation layer | No (runtime) | N/A (drop-in runtime) | No | No source migration | Runtime translation |
+| **SCALE** | Alternative CUDA-compatible compiler | No (compiler toolchain) | N/A (compiles CUDA directly) | No | No HIP source output | Custom compiler |
 
 ---
 
@@ -76,18 +88,18 @@ crossfire audit ./src --baseline crossfire-baseline.json --fail-on error
 | `CF-CDNA-001` | `error` (`cdna`) / `warning` (`all`) | Hardware texture/image calls (`tex1D`, `tex2D`, `cudaTextureObject_t`, `surf2D*`) unsupported on CDNA (`__HIP_NO_IMAGE_SUPPORT == 1`) |
 | `CF-ARCH-001` | `error` | NVIDIA-only async copy / Hopper TMA primitives (`__pipeline_memcpy_async`, `cuda::memcpy_async`, `cp.async`, `CUtensorMap`) |
 | `CF-FP8-001` | `warning` | `<cuda_fp8.h>` / `__nv_fp8_e4m3` / `__nv_fp8_e5m2` (OCP E4M3FN vs MI300X E4M3FNUZ NaN/bias incompatibility) |
-| `CF-ROCM-001` | `warning` | Deprecated `__AMDGCN_WAVEFRONT_SIZE` / `__AMDGCN_WAVEFRONT_SIZE__` macro in ROCm 7.x (use `warpSize`) |
+| `CF-ROCM-001` | `warning` | Deprecated `__AMDGCN_WAVEFRONT_SIZE` / `__AMDGCN_WAVEFRONT_SIZE__` macro in ROCm 7.x / 10.x+ (use `warpSize`) |
 | `CF-ATTR-001` | `warning` | `__launch_bounds__(maxThreads, minBlocks)` second-argument semantic difference on HIP |
 | `CF-PTX-001` | `error` | Inline assembly (`asm` / `asm volatile` / `__asm__`) not portable to AMD GPUs |
 | `CF-WMMA-001` | `error` | NVIDIA Tensor Core `nvcuda::wmma` / `mma.h` / `mma.sync` requiring `rocWMMA` or MFMA |
 | `CF-CG-001` | `warning` | Sub-warp `cooperative_groups::tiled_partition<32>` or `<16>` assumptions |
-| `CF-LIB-001` | `warning` | `cuDNN` (`MIOpen`), `cublasLt`/TF32, `cuFFT`, `cuRAND`, `NCCL`, `cudaResourceDesc` (`hipResourceDesc`), and unsupported `nvcc` flags |
+| `CF-LIB-001` | `warning` / `info` | `cuDNN` (`MIOpen`), `cublasLt`/TF32, `cuFFT`, `cuRAND`, `NCCL`, `cudaResourceDesc` (`hipResourceDesc`), and unsupported `nvcc` flags |
 
 ---
 
 ## GitHub Action (Zero GPU)
 
-Add automated PR annotations and SARIF uploads to any CUDA repository using [.github/actions/audit/action.yml](.github/actions/audit/action.yml) (use `fetch-depth: 0` when auto-detecting changed files so `git diff` does not fail on shallow clones, and pin a release tag or commit SHA rather than `@main`):
+Add automated PR annotations and SARIF uploads to any CUDA repository using [.github/actions/audit/action.yml](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/.github/actions/audit/action.yml) (use `fetch-depth: 0` when auto-detecting changed files so `git diff` does not fail on shallow clones, and pin a release tag or commit SHA rather than `@main`):
 
 ```yaml
 name: CUDA Portability Audit
@@ -163,7 +175,7 @@ flowchart LR
     G --> C
 ```
 
-- **Ephemeral container sandbox:** `SandboxClient.compile()` and `run()` invoke `docker run --rm` with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=64`, `--user 65534:65534`, validate `include_dirs` strictly within permitted sandbox/temp roots, and mount only the single job's temporary directory (`/work`) plus validated read-only `-I` headers. Direct host execution (`compile_direct`/`run_direct`) is disabled unless `ALLOW_UNSAFE_LOCAL_EXEC=true` is explicitly set. Container isolation still shares the Linux host kernel and GPU driver stack (`/dev/kfd`, `/dev/dri`)—see [SECURITY.md](SECURITY.md).
+- **Ephemeral container sandbox:** `SandboxClient.compile()` and `run()` invoke `docker run --rm` with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=64`, `--user 65534:65534`, validate `include_dirs` strictly within permitted sandbox/temp roots, and mount only the single job's temporary directory (`/work`) plus validated read-only `-I` headers. Direct host execution (`compile_direct`/`run_direct`) is disabled unless `ALLOW_UNSAFE_LOCAL_EXEC=true` is explicitly set. Container isolation still shares the Linux host kernel and GPU driver stack (`/dev/kfd`, `/dev/dri`)—see [SECURITY.md](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/SECURITY.md).
 - **Honest verification levels:** Results carry `VerificationLevel` (`analyzed`, `translated`, `compiled`, `executed`, `test_verified`, `differentially_verified`, `benchmarked`, `blocked`) derived strictly from observed evidence. Stub mode never fabricates `success=True`.
 - **Finite numerical diff:** `SandboxClient.diff()` rejects `bool`, `NaN`, `Inf`, and `-Inf` values as immediate mismatches.
 
@@ -213,7 +225,7 @@ FIREWORKS_API_KEY=test ALLOW_STUB_FALLBACK=true ALLOW_STUB_SANDBOX=true pytest b
 
 ## Security & Community
 
-- Security model and vulnerability reporting: [SECURITY.md](SECURITY.md)
-- Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
-- Code of conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
-- License: [MIT](LICENSE)
+- Security model and vulnerability reporting: [SECURITY.md](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/SECURITY.md)
+- Contributing guide: [CONTRIBUTING.md](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/CONTRIBUTING.md)
+- Code of conduct: [CODE_OF_CONDUCT.md](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/CODE_OF_CONDUCT.md)
+- License: [MIT](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/LICENSE)

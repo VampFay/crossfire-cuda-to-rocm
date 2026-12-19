@@ -54,6 +54,10 @@ runs:
       run: |
         set -euo pipefail
         if [ -n "$INPUT_INSTALL_FROM" ]; then
+          if [[ "$INPUT_INSTALL_FROM" == -* ]]; then
+            echo "::error::Invalid install-from value (must not start with '-')." >&2
+            exit 1
+          fi
           python -m pip install --no-cache-dir "$INPUT_INSTALL_FROM"
         elif [ -f "pyproject.toml" ] && grep -q 'name = "crossfire-rocm"' pyproject.toml; then
           python -m pip install --no-cache-dir .
@@ -129,11 +133,15 @@ runs:
           BASELINE_ARGS=(--baseline "$INPUT_BASELINE")
         fi
 
-        crossfire audit "${TARGETS[@]}" --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format json --output "$JSON_REPORT" --fail-on none
+        crossfire audit --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format json --output "$JSON_REPORT" --fail-on none -- "${TARGETS[@]}"
 
         if [ -n "$INPUT_SARIF_FILE" ]; then
-          crossfire audit "${TARGETS[@]}" --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format sarif --output "$INPUT_SARIF_FILE" --fail-on none
-          echo "sarif-file=$INPUT_SARIF_FILE" >> "$GITHUB_OUTPUT"
+          crossfire audit --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format sarif --output "$INPUT_SARIF_FILE" --fail-on none -- "${TARGETS[@]}"
+          {
+            echo "sarif-file<<CROSSFIRE_SARIF_EOF"
+            printf '%s\n' "$INPUT_SARIF_FILE"
+            echo "CROSSFIRE_SARIF_EOF"
+          } >> "$GITHUB_OUTPUT"
         else
           echo "sarif-file=" >> "$GITHUB_OUTPUT"
         fi

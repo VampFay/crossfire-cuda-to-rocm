@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,7 @@ version = "1.0.0rc1"
 description = "Zero-GPU CUDA-to-ROCm Wave64 static auditor, multi-provider LLM repair agent, and isolated ROCm sandbox"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
     { name = "Fay", email = "vampfay@users.noreply.github.com" },
@@ -43,6 +44,7 @@ dependencies = [
 Homepage = "https://github.com/VampFay/crossfire-cuda-to-rocm"
 Repository = "https://github.com/VampFay/crossfire-cuda-to-rocm"
 Issues = "https://github.com/VampFay/crossfire-cuda-to-rocm/issues"
+Changelog = "https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/CHANGELOG.md"
 
 [project.scripts]
 crossfire = "crossfire.cli:main"

@@ -236,20 +236,37 @@ def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
         else:
             from crossfire.agents.graph import run_agent
 
+            prev_env_provider = os.environ.get("CROSSFIRE_PROVIDER")
+            prev_settings_provider = None
+            settings_obj = None
             if args.provider != "auto":
+                from crossfire.config import settings as settings_obj
+
+                prev_settings_provider = settings_obj.crossfire_provider
                 os.environ["CROSSFIRE_PROVIDER"] = args.provider
-            job_id = f"cli-{uuid.uuid4().hex[:8]}"
-            result = asyncio.run(
-                run_agent(
-                    job_id=job_id,
-                    cuda_source=cuda_source,
-                    filename=cu_path.name,
-                    force_remote=args.provider not in ("auto", "vllm", "ollama"),
-                    max_iterations=args.max_iters,
-                    include_dirs=include_dirs,
-                    allowed_include_roots=[str(source_dir)],
+                settings_obj.crossfire_provider = args.provider
+            try:
+                job_id = f"cli-{uuid.uuid4().hex[:8]}"
+                result = asyncio.run(
+                    run_agent(
+                        job_id=job_id,
+                        cuda_source=cuda_source,
+                        filename=cu_path.name,
+                        force_remote=args.provider not in ("auto", "vllm", "ollama"),
+                        max_iterations=args.max_iters,
+                        include_dirs=include_dirs,
+                        allowed_include_roots=[str(source_dir)],
+                        provider=args.provider,
+                    )
                 )
-            )
+            finally:
+                if settings_obj is not None:
+                    settings_obj.crossfire_provider = prev_settings_provider
+                if args.provider != "auto":
+                    if prev_env_provider is None:
+                        os.environ.pop("CROSSFIRE_PROVIDER", None)
+                    else:
+                        os.environ["CROSSFIRE_PROVIDER"] = prev_env_provider
             translated_code = result.translated_code or ""
             ok = result.status.value == "done"
             meta = {
@@ -300,7 +317,7 @@ def _handle_port(args: argparse.Namespace) -> int:
         sys.stderr.write(f"Error: source path not found: {source_path}\n")
         return 2
 
-    cuda_source = source_path.read_text(encoding="utf-8")
+    cuda_source = source_path.read_text(encoding="utf-8", errors="replace")
     out_target = args.output or str(_default_hip_output(source_path))
 
     if args.no_sandbox:
@@ -315,21 +332,37 @@ def _handle_port(args: argparse.Namespace) -> int:
     else:
         from crossfire.agents.graph import run_agent
 
+        prev_env_provider = os.environ.get("CROSSFIRE_PROVIDER")
+        prev_settings_provider = None
+        settings_obj = None
         if args.provider != "auto":
+            from crossfire.config import settings as settings_obj
+
+            prev_settings_provider = settings_obj.crossfire_provider
             os.environ["CROSSFIRE_PROVIDER"] = args.provider
+            settings_obj.crossfire_provider = args.provider
 
-        job_id = f"cli-{uuid.uuid4().hex[:8]}"
-        kwargs: dict[str, Any] = {
-            "job_id": job_id,
-            "cuda_source": cuda_source,
-            "filename": source_path.name,
-            "force_remote": args.provider not in ("auto", "vllm", "ollama"),
-            "max_iterations": args.max_iters,
-        }
-        if "provider" in inspect.signature(run_agent).parameters:
-            kwargs["provider"] = args.provider
+        try:
+            job_id = f"cli-{uuid.uuid4().hex[:8]}"
+            kwargs: dict[str, Any] = {
+                "job_id": job_id,
+                "cuda_source": cuda_source,
+                "filename": source_path.name,
+                "force_remote": args.provider not in ("auto", "vllm", "ollama"),
+                "max_iterations": args.max_iters,
+            }
+            if "provider" in inspect.signature(run_agent).parameters:
+                kwargs["provider"] = args.provider
 
-        result = asyncio.run(run_agent(**kwargs))
+            result = asyncio.run(run_agent(**kwargs))
+        finally:
+            if settings_obj is not None:
+                settings_obj.crossfire_provider = prev_settings_provider
+            if args.provider != "auto":
+                if prev_env_provider is None:
+                    os.environ.pop("CROSSFIRE_PROVIDER", None)
+                else:
+                    os.environ["CROSSFIRE_PROVIDER"] = prev_env_provider
         translated_code = result.translated_code or ""
         success = result.status.value == "done"
         summary = {
@@ -416,7 +449,7 @@ async def _run_verify(
     diff_result = None
     baseline_available = bool(baseline_outputs)
     baseline_source: str | None = (
-        ("signed_artifact" if baseline_arg else "analytical") if baseline_available else None
+        ("user_baseline" if baseline_arg else "analytical") if baseline_available else None
     )
 
     if compile_result.success and compile_result.binary_path:
@@ -676,7 +709,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint registered as ``crossfire = app.cli:main``."""
+    """CLI entrypoint registered as ``crossfire = crossfire.cli:main``."""
     parser = build_parser()
     try:
         args = parser.parse_args(argv)

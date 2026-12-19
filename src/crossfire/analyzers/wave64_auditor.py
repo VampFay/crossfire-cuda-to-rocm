@@ -172,10 +172,10 @@ _RULE_CATALOG: dict[str, dict[str, str]] = {
     "CF-ROCM-001": {
         "name": "DeprecatedWavefrontSizeMacro",
         "level": "warning",
-        "short": "Deprecated __AMDGCN_WAVEFRONT_SIZE macro in ROCm 7.x",
+        "short": "Deprecated __AMDGCN_WAVEFRONT_SIZE macro in ROCm 7.x / 10.x+",
         "full": (
             "`__AMDGCN_WAVEFRONT_SIZE` and `__AMDGCN_WAVEFRONT_SIZE__` are deprecated in "
-            "ROCm 7.x and evaluate incorrectly during host passes."
+            "ROCm 7.x / 10.x+ and evaluate incorrectly during host passes."
         ),
         "help": "Replace `__AMDGCN_WAVEFRONT_SIZE` with runtime `warpSize`.",
     },
@@ -516,9 +516,12 @@ _WAVE64_ONLY_EXPR_RE = re.compile(r"\b__AMDGCN_WAVEFRONT_SIZE(?:__)?\s*==\s*64[u
 _PRE_ROCM7_EXPR_RE = re.compile(
     r"\bROCM_VERSION_MAJOR\s*(?:<\s*7\b|<=\s*6\b|==\s*[1-6]\b)"
     r"|\bROCM_VERSION\s*<\s*70000\b"
+    r"|\bHIP_VERSION_MAJOR\s*(?:<\s*7\b|<=\s*6\b|==\s*[1-6]\b)"
+    r"|\bHIP_VERSION\s*<\s*70000000\b"
 )
 _ROCM7_PLUS_EXPR_RE = re.compile(
     r"\bROCM_VERSION_MAJOR\s*>=\s*7\b|\bROCM_VERSION\s*>=\s*70000\b"
+    r"|\bHIP_VERSION_MAJOR\s*>=\s*7\b|\bHIP_VERSION\s*>=\s*70000000\b"
 )
 _CUDA_ONLY_MACRO_RE = re.compile(r"\b(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\b")
 _CUDA_NEG_EXPR_RE = re.compile(
@@ -615,6 +618,7 @@ def _find_cuda_only_lines(source: str, *, target: TargetArch = "all") -> set[int
                 stack.append([kind, is_cuda])
             elif directive == "elif":
                 if stack:
+                    prev_kind = str(stack[-1][0])
                     kind = _classify_pp_condition("if", rest)
                     if kind == "hip_pos":
                         stack[-1] = ["hip_pos", False]
@@ -624,6 +628,8 @@ def _find_cuda_only_lines(source: str, *, target: TargetArch = "all") -> set[int
                         stack[-1] = ["cdna_pos", False]
                     elif kind == "cdna_neg" and skip_non_cdna:
                         stack[-1] = ["cdna_neg", True]
+                    elif prev_kind == "hip_pos" or (prev_kind == "cdna_pos" and skip_non_cdna):
+                        stack[-1][1] = True
                     else:
                         stack[-1][1] = False
             elif directive == "else":
@@ -1879,8 +1885,34 @@ def _run_regex_audit(
                 cuda_only_lines=cuda_only_lines,
             )
 
+    # Precompute inline asm(...) spans so PTX mnemonic tokens inside plain C++ strings are ignored
+    asm_spans: list[tuple[int, int]] = []
+    for _am in _ASM_RE.finditer(code_only):
+        _open_idx = _am.end() - 1
+        if _open_idx < len(code_only) and code_only[_open_idx] == "(":
+            _depth = 0
+            for _idx in range(_open_idx, len(code_only)):
+                _ch = code_only[_idx]
+                if _ch == "(":
+                    _depth += 1
+                elif _ch == ")":
+                    _depth -= 1
+                    if _depth == 0:
+                        asm_spans.append((_am.start(), _idx + 1))
+                        break
+
+    def _in_asm_span(pos: int) -> bool:
+        return any(start <= pos < end for start, end in asm_spans)
+
     # CF-ARCH-001: NVIDIA-only async copy / TMA / Hopper primitives
     for m in _ARCH_ASYNC_TMA_RE.finditer(comments_masked):
+        matched = m.group(0)
+        if (
+            matched.startswith("cp.async")
+            and code_only[m.start() : m.end()] != matched
+            and not _in_asm_span(m.start())
+        ):
+            continue
         line, col = line_index.from_char_offset(m.start())
         _add_finding(
             findings,
@@ -1943,7 +1975,7 @@ def _run_regex_audit(
             line=line,
             column=col,
             message=(
-                f"Deprecated ROCm macro `{m.group(0)}` detected (deprecated in ROCm 7.x)."
+                f"Deprecated ROCm macro `{m.group(0)}` detected (deprecated in ROCm 7.x / 10.x+)."
             ),
             suggestion=_RULE_CATALOG["CF-ROCM-001"]["help"],
             suppressed_lines=suppressed_lines,
@@ -2036,6 +2068,9 @@ def _run_regex_audit(
             cuda_only_lines=cuda_only_lines,
         )
     for m in _WMMA_PTX_RE.finditer(comments_masked):
+        matched = m.group(0)
+        if code_only[m.start() : m.end()] != matched and not _in_asm_span(m.start()):
+            continue
         line, col = line_index.from_char_offset(m.start())
         if any(f.rule_id == "CF-WMMA-001" and f.line == line for f in findings):
             continue
@@ -2306,7 +2341,9 @@ def audit_path(
             rel_posix = candidate.resolve().relative_to(root).as_posix()
             if _is_excluded(rel_posix, merged_excludes):
                 continue
-            if fname in _TARGET_FILENAMES or candidate.suffix.lower() in _TARGET_SUFFIXES:
+            if fname in _TARGET_FILENAMES or candidate.suffix.lower() in (
+                _TARGET_SUFFIXES | {".cmake", ".mk"}
+            ):
                 files_to_scan.append(candidate)
 
     all_findings: list[AuditFinding] = []
@@ -2487,7 +2524,7 @@ def format_sarif(findings: list[AuditFinding]) -> str:
 
     results = []
     for f in findings:
-        uri = Path(f.file).as_posix() if f.file != "<input>" else f.file
+        uri = f.file.replace("\\", "/") if f.file != "<input>" else f.file
         result_obj: dict = {
             "ruleId": f.rule_id,
             "level": _sarif_level(f.severity),

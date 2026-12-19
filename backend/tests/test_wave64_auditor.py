@@ -938,3 +938,71 @@ class TestBaselineDebtGating:
         assert any(f.rule_id in ("CF-W64-002", "CF-W64-003") for f in remaining)
         assert all(f.line != 7 for f in remaining)
 
+
+class TestPreReleaseAuditHardening:
+    """Regression tests for SARIF path normalization, #elif guards, HIP_VERSION, and string literals."""
+
+    def test_format_sarif_normalizes_windows_paths(self):
+        finding = AuditFinding(
+            rule_id="CF-W64-001",
+            severity="error",
+            file=r"C:\repo\src\kernel.cu",
+            line=10,
+            column=5,
+            snippet="#define WARP_SIZE 32",
+            message="Hardcoded warp size 32",
+            suggestion="Use warpSize",
+        )
+        sarif = json.loads(format_sarif([finding]))
+        uri = sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        assert uri == "C:/repo/src/kernel.cu"
+
+    def test_elif_after_hip_guard_skips_non_hip_branch(self):
+        src = (
+            "#if defined(__HIP_PLATFORM_AMD__)\n"
+            "int ok = 1;\n"
+            "#elif defined(__CUDA_ARCH__)\n"
+            "__global__ void cuda_only(int *o) { o[0] = __shfl_down_sync(0xFFFFFFFF, 1, 16); }\n"
+            "#else\n"
+            "int fallback = 0;\n"
+            "#endif\n"
+        )
+        findings = audit_source(src, "elif_guard.cu", target="cdna")
+        assert findings == []
+
+    def test_hip_version_major_and_hip_version_suppress_cf_rocm_001(self):
+        src = (
+            "#if HIP_VERSION_MAJOR < 7\n"
+            "constexpr int w1 = __AMDGCN_WAVEFRONT_SIZE;\n"
+            "#endif\n"
+            "#if HIP_VERSION < 70000000\n"
+            "constexpr int w2 = __AMDGCN_WAVEFRONT_SIZE__;\n"
+            "#endif\n"
+            "#if HIP_VERSION_MAJOR >= 7\n"
+            "constexpr int w3 = __AMDGCN_WAVEFRONT_SIZE;\n"
+            "#endif\n"
+        )
+        findings = [f for f in audit_source(src, "hip_ver.cu", target="cdna") if f.rule_id == "CF-ROCM-001"]
+        assert [f.line for f in findings] == [8]
+
+    def test_arch_and_wmma_ignore_plain_string_literals_outside_asm(self):
+        src = (
+            'const char *msg1 = "Use cp.async.bulk or mma.sync for Hopper";\n'
+            'const char *msg2 = "wgmma.mma_async example";\n'
+            'const char *sym = "cuTensorMapEncodeTiled";\n'
+            "__device__ void real_asm() {\n"
+            '    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;");\n'
+            '    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32");\n'
+            "}\n"
+        )
+        findings = audit_source(src, "str_lit.cu", target="cdna")
+        arch_lines = [f.line for f in findings if f.rule_id == "CF-ARCH-001"]
+        wmma_lines = [f.line for f in findings if f.rule_id == "CF-WMMA-001"]
+        # Line 1 & 2 plain strings are ignored; line 3 cuTensorMapEncodeTiled & line 5 asm cp.async are caught.
+        assert 1 not in arch_lines
+        assert 2 not in wmma_lines
+        assert 3 in arch_lines
+        assert 5 in arch_lines
+        assert 6 in wmma_lines
+
+
