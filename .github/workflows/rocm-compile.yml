@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           /opt/rocm/bin/hipcc --version
           python3 --version
-          if ! python3 -m venv --help >/dev/null 2>&1; then
+          if ! python3 -c 'import ensurepip' >/dev/null 2>&1; then
             apt-get update
             apt-get install -y --no-install-recommends python3-venv
             rm -rf /var/lib/apt/lists/*
