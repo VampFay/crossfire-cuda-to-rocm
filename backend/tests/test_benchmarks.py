@@ -14,6 +14,12 @@ if str(BENCH_DIR) not in sys.path:
 
 from run_accuracy_benchmark import CORPUS, run_accuracy_benchmark
 from run_hardware_validation import main as hw_main
+from run_hipcc_compile_benchmark import (
+    classify_compile_result,
+)
+from run_hipcc_compile_benchmark import (
+    main as hipcc_bench_main,
+)
 
 from crossfire.analyzers.wave64_auditor import _RULE_CATALOG
 from crossfire.schemas import CompileResult, DiffResult, RunResult
@@ -131,3 +137,127 @@ class TestHardwareValidationRunner:
         assert row["verification_level"] == "differentially_verified"
         assert row["max_abs_err"] == 0.0
         assert row["kernel_latency_ms"] == 2
+
+
+class TestHipccCompileBenchmark:
+    """Verify classify_compile_result and run_hipcc_compile_benchmark.py."""
+
+    def test_classify_compile_result_categories(self) -> None:
+        assert classify_compile_result(0, "") == "compiled"
+        assert (
+            classify_compile_result(1, "fatal error: 'miopen/miopen.h' file not found")
+            == "missing_optional_lib"
+        )
+        assert (
+            classify_compile_result(1, "error: 'hipblas.h' file not found")
+            == "missing_optional_lib"
+        )
+        assert (
+            classify_compile_result(
+                1, "fatal error: torch/extension.h: No such file or directory"
+            )
+            == "missing_optional_lib"
+        )
+        assert (
+            classify_compile_result(
+                1, "kernel.hip:4:12: error: '__HIP_NO_IMAGE_SUPPORT' use of undeclared identifier 'tex2D'"
+            )
+            == "hipcc_error"
+        )
+        assert (
+            classify_compile_result(1, "kernel.hip:7:5: error: use of undeclared identifier 'foo'")
+            == "hipcc_error"
+        )
+
+    def test_hipcc_compile_benchmark_schema_silent_hazards_and_min_compiled(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import subprocess
+
+        import run_hipcc_compile_benchmark as hipcc_bench
+
+        samples_dir = tmp_path / "samples"
+        samples_dir.mkdir()
+        (samples_dir / "01_w64_hazard.cu").write_text(
+            "#define WARP_SIZE 32\n"
+            "__global__ void reduce(int *out) { out[threadIdx.x & 31] = 1; }\n",
+            encoding="utf-8",
+        )
+        (samples_dir / "02_optional_lib.cu").write_text(
+            "#include <miopen/miopen.h>\nint host_fn() { return 0; }\n",
+            encoding="utf-8",
+        )
+        (samples_dir / "03_bad_kernel.cu").write_text(
+            "__global__ void bad(float *o) { o[0] = tex2D(0, 0.5f, 0.5f); }\n",
+            encoding="utf-8",
+        )
+
+        def fake_subprocess_run(cmd, **kwargs):
+            if "--version" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="HIP version: 6.2.41133\n", stderr="")
+            src_arg = str(cmd[-1])
+            if "01_w64_hazard" in src_arg:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if "02_optional_lib" in src_arg:
+                return subprocess.CompletedProcess(
+                    cmd, 1, stdout="", stderr="fatal error: 'miopen/miopen.h' file not found\n"
+                )
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout="", stderr="error: use of undeclared identifier 'tex2D'\n"
+            )
+
+        monkeypatch.setattr(hipcc_bench.subprocess, "run", fake_subprocess_run)
+
+        out_json = tmp_path / "hipcc_results.json"
+        rc_ok = hipcc_bench_main(
+            [
+                "--samples-dir",
+                str(samples_dir),
+                "--archs",
+                "gfx942,gfx1100",
+                "--hipcc",
+                "/opt/rocm/bin/hipcc",
+                "--output",
+                str(out_json),
+                "--min-compiled",
+                "1",
+            ]
+        )
+        stdout = capsys.readouterr().out
+        assert rc_ok == 0
+        assert "| `gfx942` |" in stdout
+        assert "| `gfx1100` |" in stdout
+
+        data = json.loads(out_json.read_text(encoding="utf-8"))
+        assert data["environment"]["hipcc"] == "/opt/rocm/bin/hipcc"
+        assert "HIP version" in data["environment"]["hipcc_version"]
+        assert data["archs"] == ["gfx942", "gfx1100"]
+
+        s942 = data["summary_by_arch"]["gfx942"]
+        assert s942 == {
+            "total_samples": 3,
+            "compiled": 1,
+            "missing_optional_lib": 1,
+            "hipcc_error": 1,
+            "silent_wave64_hazards_compiled": 1,
+        }
+        s1100 = data["summary_by_arch"]["gfx1100"]
+        assert s1100["compiled"] == 1
+        assert s1100["silent_wave64_hazards_compiled"] == 0
+
+        # Enforces --min-compiled threshold
+        rc_fail = hipcc_bench_main(
+            [
+                "--samples-dir",
+                str(samples_dir),
+                "--archs",
+                "gfx942,gfx1100",
+                "--hipcc",
+                "/opt/rocm/bin/hipcc",
+                "--output",
+                str(out_json),
+                "--min-compiled",
+                "2",
+            ]
+        )
+        assert rc_fail == 1

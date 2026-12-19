@@ -1,0 +1,53 @@
+name: ROCm hipcc Compile Benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  hipcc-compile:
+    name: Real hipcc Compile Benchmark (gfx942 & gfx1100)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: rocm/dev-ubuntu-24.04:7.2.4
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify hipcc and Python venv toolchain
+        run: |
+          set -euo pipefail
+          /opt/rocm/bin/hipcc --version
+          python3 --version
+          if ! python3 -c 'import ensurepip' >/dev/null 2>&1; then
+            apt-get update
+            apt-get install -y --no-install-recommends python3-venv
+            rm -rf /var/lib/apt/lists/*
+          fi
+
+      - name: Install crossfire-rocm in isolated venv
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/cf-rocm-venv
+          /tmp/cf-rocm-venv/bin/pip install --no-cache-dir -e .
+
+      - name: Run hipcc compile benchmark across gfx942 and gfx1100
+        run: |
+          set -euo pipefail
+          /tmp/cf-rocm-venv/bin/python benchmarks/run_hipcc_compile_benchmark.py \
+            --archs gfx942,gfx1100 \
+            --output benchmarks/hipcc_compile_results.json \
+            --min-compiled 14 | tee /tmp/hipcc_summary.md
+          cat /tmp/hipcc_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload hipcc compile benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hipcc-compile-results
+          path: benchmarks/hipcc_compile_results.json
