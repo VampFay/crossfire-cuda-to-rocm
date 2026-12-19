@@ -17,6 +17,7 @@ States:
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import time
 from datetime import UTC, datetime
@@ -212,6 +213,7 @@ async def run_agent(
     budget: JobBudget | None = None,
     include_dirs: list[str] | None = None,
     allowed_include_roots: list[str] | None = None,
+    provider: str | None = None,
 ) -> TranslationResult:
     """
     Run the full translation agent on a CUDA source file.
@@ -291,6 +293,7 @@ async def run_agent(
                 "latest_state": latest_state,
                 "include_dirs": include_dirs or [],
                 "allowed_include_roots": allowed_include_roots or [],
+                "provider": provider,
             }
         }
         final_state = await graph.ainvoke(state, config=config)
@@ -491,14 +494,20 @@ async def run_agent(
 
     except Exception as e:  # noqa: BLE001
         logger.exception(f"Agent failed: {e}")
-        await broadcast(job_id, "error", {"message": str(e)})
+        if isinstance(e, (ValueError, RuntimeError)):
+            public_error = re.sub(
+                r"/(?:Users|home|tmp|var|opt|root)/[^\s:'\"]+", "<path>", str(e)
+            )[:300]
+        else:
+            public_error = "Translation agent failed due to an internal error. Check server logs for details."
+        await broadcast(job_id, "error", {"message": public_error})
 
         return TranslationResult(
             job_id=job_id,
             status=JobStatus.FAILED,
             verification_level=VerificationLevel.ANALYZED,
             cuda_source=cuda_source,
-            error=str(e),
+            error=public_error,
             budget=budget,
             completed_at=datetime.now(UTC),
         )

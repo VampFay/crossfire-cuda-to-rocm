@@ -8,6 +8,7 @@ Default: 60 requests per minute per IP, burst of 100.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import time
 from collections import OrderedDict
@@ -15,6 +16,8 @@ from collections import OrderedDict
 from fastapi import Request, Response
 from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from crossfire.middleware.basic_auth import sanitize_log_value
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -47,7 +50,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if self._should_trust_proxy_headers():
             forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
             if forwarded:
-                return forwarded
+                try:
+                    return str(ipaddress.ip_address(forwarded))
+                except ValueError:
+                    pass
         return request.client.host if request.client else "unknown"
 
     def _prune_buckets(self, now: float) -> None:
@@ -89,7 +95,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if tokens < 1:
             self._buckets[client_ip] = (tokens, now)
             self._buckets.move_to_end(client_ip)
-            logger.warning(f"Rate limit exceeded for IP {client_ip}")
+            logger.warning(f"Rate limit exceeded for IP {sanitize_log_value(client_ip)}")
             return Response(
                 content='{"detail": "Rate limit exceeded."}',
                 status_code=429,

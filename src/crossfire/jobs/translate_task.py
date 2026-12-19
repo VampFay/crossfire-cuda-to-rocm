@@ -92,12 +92,12 @@ def translate_task(
     except Exception as e:  # noqa: BLE001
         logger.exception(f"[RQ] Job {job_id} failed: {e}")
 
-        # Store failure result
+        # Store failure result (never leak raw internal exception details)
         result = TranslationResult(
             job_id=job_id,
             status="failed",
             cuda_source=cuda_source,
-            error=f"Background task error: {e}",
+            error="Background translation task failed. Check worker logs for details.",
         )
         get_job_store().set(job_id, result)
         return job_id

@@ -183,8 +183,14 @@ def inventory_repository(repo_path: Path) -> list[FileInventory]:
                      ".hpp", ".hh", ".hxx", ".h", ".py"}
     relevant_names = {"CMakeLists.txt", "Makefile", "GNUmakefile"}
 
+    repo_root = repo_path.resolve()
     for path in repo_path.rglob("*"):
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if not path.resolve().is_relative_to(repo_root):
+                continue
+        except OSError:
             continue
         # Skip hidden, build, and vendor directories
         parts = path.parts

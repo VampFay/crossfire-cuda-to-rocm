@@ -41,7 +41,7 @@ __global__ void scale_array(float* out, const float* in, float alpha, int n) {
 
 
 def test_pyproject_registers_crossfire_script():
-    """pyproject.toml registers crossfire = app.cli:main under [project.scripts]."""
+    """pyproject.toml registers crossfire = crossfire.cli:main under [project.scripts]."""
     pyproject_path = REPO_ROOT / "pyproject.toml"
     data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
     assert data["project"]["scripts"]["crossfire"] == "crossfire.cli:main"
@@ -308,7 +308,7 @@ def test_cli_verify_success_and_failure(tmp_path, monkeypatch, capsys):
     assert payload["compile_success"] is True
     assert payload["execution_success"] is True
     assert payload["baseline_available"] is True
-    assert payload["baseline_source"] == "signed_artifact"
+    assert payload["baseline_source"] == "user_baseline"
     assert payload["differentially_verified"] is True
     assert payload["verification_level"] == "differentially_verified"
     assert "differentially verified" in captured.err.lower()
