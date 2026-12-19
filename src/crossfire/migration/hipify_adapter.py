@@ -17,7 +17,6 @@ import re
 import shutil
 import signal
 import tempfile
-import uuid
 from pathlib import Path
 
 from loguru import logger
@@ -91,98 +90,91 @@ async def _try_hipify_clang(
     hipify_bin: str, cuda_source: str, filename: str
 ) -> str | None:
     """Try hipify-clang. Returns HIP source or None on failure."""
-    tmp_dir = Path(tempfile.gettempdir())
-    job_id = uuid.uuid4().hex[:8]
-    safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", filename)
-    in_path = tmp_dir / f"{job_id}_{safe_name}"
-    out_path = tmp_dir / f"{job_id}_hipified.{safe_name.replace('.cu', '.hip')}"
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(filename).name)[:128] or "input.cu"
+    with tempfile.TemporaryDirectory(prefix="crossfire_hipify_") as tmp_dir_str:
+        tmp_dir = Path(tmp_dir_str)
+        in_path = tmp_dir / safe_name
+        out_path = tmp_dir / f"hipified.{safe_name.replace('.cu', '.hip')}"
 
-    try:
-        in_path.write_text(cuda_source)
-    except OSError as e:
-        logger.warning(f"HIPIFY: failed to write temp file: {e}")
-        return None
-
-    proc = None
-    try:
-        is_clang = "hipify-clang" in Path(hipify_bin).name
-        if is_clang:
-            cmd = [
-                hipify_bin,
-                str(in_path),
-                "-o", str(out_path),
-            ]
-        else:
-            cmd = [hipify_bin, str(in_path)]
-
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
-
-        if proc.returncode != 0:
-            err = stderr.decode(errors="replace")[:500]
-            logger.warning(f"HIPIFY: {Path(hipify_bin).name} failed (rc={proc.returncode}): {err}")
+        try:
+            in_path.write_text(cuda_source, encoding="utf-8")
+        except OSError as e:
+            logger.warning(f"HIPIFY: failed to write temp file: {e}")
             return None
 
-        if is_clang:
-            if out_path.exists():
-                hip_source = out_path.read_text()
+        proc = None
+        try:
+            is_clang = "hipify-clang" in Path(hipify_bin).name
+            if is_clang:
+                cmd = [
+                    hipify_bin,
+                    str(in_path),
+                    "-o", str(out_path),
+                ]
             else:
-                logger.warning("HIPIFY: output file not created")
+                cmd = [hipify_bin, str(in_path)]
+
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+
+            if proc.returncode != 0:
+                err = stderr.decode(errors="replace")[:500]
+                logger.warning(f"HIPIFY: {Path(hipify_bin).name} failed (rc={proc.returncode}): {err}")
                 return None
-        else:
-            hip_source = stdout.decode(errors="replace")
 
-        if not hip_source.strip():
-            logger.warning("HIPIFY: produced empty output")
-            return None
-
-        # Ensure hip runtime include is present
-        if "#include <hip/hip_runtime.h>" not in hip_source:
-            if "#include <cuda_runtime.h>" in hip_source:
-                hip_source = hip_source.replace(
-                    "#include <cuda_runtime.h>",
-                    "#include <hip/hip_runtime.h>",
-                )
-            elif "#include <cuda.h>" in hip_source:
-                hip_source = hip_source.replace(
-                    "#include <cuda.h>",
-                    "#include <hip/hip_runtime.h>",
-                )
+            if is_clang:
+                if out_path.exists():
+                    hip_source = out_path.read_text(encoding="utf-8", errors="replace")
+                else:
+                    logger.warning("HIPIFY: output file not created")
+                    return None
             else:
-                hip_source = "#include <hip/hip_runtime.h>\n" + hip_source
+                hip_source = stdout.decode(errors="replace")
 
-        logger.info(
-            f"HIPIFY: {Path(hipify_bin).name} success: {len(cuda_source)} → {len(hip_source)} chars"
-        )
-        return hip_source
+            if not hip_source.strip():
+                logger.warning("HIPIFY: produced empty output")
+                return None
 
-    except TimeoutError:
-        logger.warning(f"HIPIFY: {Path(hipify_bin).name} timed out (30s)")
-        if proc is not None and proc.returncode is None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            try:
-                await proc.wait()
-            except ProcessLookupError:
-                pass
-        return None
-    except OSError as e:
-        logger.warning(f"HIPIFY: hipify-clang exception: {e}")
-        return None
-    finally:
-        for p in [in_path, out_path]:
-            try:
-                if p.exists():
-                    p.unlink()
-            except OSError:
-                pass
+            # Ensure hip runtime include is present
+            if "#include <hip/hip_runtime.h>" not in hip_source:
+                if "#include <cuda_runtime.h>" in hip_source:
+                    hip_source = hip_source.replace(
+                        "#include <cuda_runtime.h>",
+                        "#include <hip/hip_runtime.h>",
+                    )
+                elif "#include <cuda.h>" in hip_source:
+                    hip_source = hip_source.replace(
+                        "#include <cuda.h>",
+                        "#include <hip/hip_runtime.h>",
+                    )
+                else:
+                    hip_source = "#include <hip/hip_runtime.h>\n" + hip_source
+
+            logger.info(
+                f"HIPIFY: {Path(hipify_bin).name} success: {len(cuda_source)} → {len(hip_source)} chars"
+            )
+            return hip_source
+
+        except TimeoutError:
+            logger.warning(f"HIPIFY: {Path(hipify_bin).name} timed out (30s)")
+            if proc is not None and proc.returncode is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    await proc.wait()
+                except ProcessLookupError:
+                    pass
+            return None
+        except OSError as e:
+            logger.warning(f"HIPIFY: hipify-clang exception: {e}")
+            return None
 
 
 def hipify_available() -> bool:

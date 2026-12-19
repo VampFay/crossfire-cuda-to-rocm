@@ -717,3 +717,53 @@ class TestHipifyAndPrompts:
         assert used_paths == [out_dir, out_dir]
         assert len(store) == len(CURATED_CHUNKS)
         assert set(store.keys()) == {c["id"] for c in CURATED_CHUNKS}
+
+    @pytest.mark.asyncio
+    async def test_run_agent_threads_explicit_provider_to_router(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "crossfire.memory.store.get_memory",
+            lambda: SimpleNamespace(lookup=lambda _: None, store=lambda **kw: None),
+        )
+        monkeypatch.setattr(
+            "crossfire.migration.hipify_adapter.hipify_file",
+            AsyncMock(return_value=None),
+        )
+        monkeypatch.setattr(RAGRetriever, "retrieve", lambda self, *a, **kw: [])
+        monkeypatch.setattr(
+            "crossfire.sandbox.compiler.SandboxClient.compile",
+            AsyncMock(return_value=CompileResult(success=True)),
+        )
+        monkeypatch.setattr(
+            "crossfire.sandbox.compiler.SandboxClient.run",
+            AsyncMock(return_value=RunResult(success=True, stdout="{}")),
+        )
+        monkeypatch.setattr(
+            "crossfire.sandbox.compiler.SandboxClient.collect_attestation",
+            lambda self: {"gpu_model": "Mock GPU", "stub_mode": True},
+        )
+
+        seen_providers: list[str | None] = []
+        mock_client = SimpleNamespace(
+            translate=AsyncMock(
+                return_value=ModelResponse(code="__global__ void k() {}", tokens_used=12, cost_usd=0.0)
+            )
+        )
+
+        def fake_get_model(self, choice, *, escalated=False, provider=None):
+            seen_providers.append(provider)
+            return mock_client
+
+        monkeypatch.setattr(ModelRouter, "get_model", fake_get_model)
+
+        result = await run_agent(
+            job_id="explicit-provider-test",
+            cuda_source="__global__ void k() {}",
+            filename="k.cu",
+            max_iterations=1,
+            provider="openrouter",
+        )
+        assert seen_providers == ["openrouter"]
+        assert result.translated_code == "__global__ void k() {}"
+

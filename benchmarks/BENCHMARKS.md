@@ -93,6 +93,8 @@ Both tools were evaluated on temp files written from the exact **48-case labeled
 | **Negative Controls FPR (all 15)** | 15 | **0 / 15 (0.0%)** *(case target)* | **14 / 15 (93.3%)** `any_finding`; **1 / 15 (6.7%)** `substantive` | `rocm-check` fired `cuda-source-file` on all 14 `.cu`/`.cuh` files + `cuda-include` inside a `/* ... */` comment (`comments_strings.cu`) |
 | **CDNA-Eligible Negative Controls FPR** | 13 | **0 / 13 (0.0%)** *(`--target cdna`)* | 12 / 13 `any_finding`; 1 / 13 `substantive` | Both dual-platform HIP guards, host math, AMDGPU `v_dot2` asm, 64-bit masks, and `// crossfire-ignore` cleanly passed Crossfire |
 
+> *Note:* The per-bucket case counts sum to `34` because `mma_ptx.cu` spans both `tensor_wmma` (`CF-WMMA-001`) and `inline_ptx` (`CF-PTX-001`) — `34` bucket slots across `33` unique positive cases.
+
 ### Reproduce Head-to-Head Comparison
 
 ```bash
