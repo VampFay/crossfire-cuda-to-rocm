@@ -1,0 +1,683 @@
+{
+  "generated_at": "2026-12-19T05:10:16.252791+00:00",
+  "environment": {
+    "hipcc": "/usr/bin/hipcc",
+    "hipcc_version": "HIP version: 7.2.53211-97f5574fe2\nAMD clang version 22.0.0git (https://github.com/RadeonOpenCompute/llvm-project roc-7.2.4 26084 f58b06dce1f9c15707c5f808fd002e18c2accf7e)\nTarget: x86_64-unknown-linux-gnu\nThread model: posix\nInstalledDir: /opt/rocm-7.2.4/lib/llvm/bin\nConfiguration file: /opt/rocm-7.2.4/lib/llvm/bin/clang++.cfg",
+    "samples_dir": "/__w/crossfire-cuda-to-rocm/crossfire-cuda-to-rocm/samples/cuda"
+  },
+  "archs": [
+    "gfx942",
+    "gfx1100"
+  ],
+  "summary_by_arch": {
+    "gfx942": {
+      "total_samples": 23,
+      "compiled": 17,
+      "missing_optional_lib": 4,
+      "hipcc_error": 2,
+      "silent_wave64_hazards_compiled": 0
+    },
+    "gfx1100": {
+      "total_samples": 23,
+      "compiled": 17,
+      "missing_optional_lib": 4,
+      "hipcc_error": 2,
+      "silent_wave64_hazards_compiled": 0
+    }
+  },
+  "results": [
+    {
+      "sample": "01_vector_add.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9896,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0319,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "02_saxpy.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0152,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0059,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "03_matrix_mul.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.978,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9975,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "04_sgemm.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 1,
+          "status": "missing_optional_lib",
+          "compile_time_s": 0.4261,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/04_sgemm.hip:6:10: fatal error: 'hipblas.h' file not found\n    6 | #include <hipblas.h>\n      |          ^~~~~~~~~~~\n1 error generated when compiling for gfx942.\nfailed to execute:/opt/rocm-7.2.4/lib/llvm/bin/clang++  --offload-arch=gfx942 -O3  -c -x hip -o \"/tmp/"
+        },
+        "gfx1100": {
+          "returncode": 1,
+          "status": "missing_optional_lib",
+          "compile_time_s": 0.4344,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/04_sgemm.hip:6:10: fatal error: 'hipblas.h' file not found\n    6 | #include <hipblas.h>\n      |          ^~~~~~~~~~~\n1 error generated when compiling for gfx1100.\nfailed to execute:/opt/rocm-7.2.4/lib/llvm/bin/clang++  --offload-arch=gfx1100 -O3  -c -x hip -o \"/tm"
+        }
+      }
+    },
+    {
+      "sample": "05_thrust_reduce.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 1,
+          "status": "missing_optional_lib",
+          "compile_time_s": 0.4403,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/05_thrust_reduce.hip:6:10: fatal error: 'thrust/device_vector.h' file not found\n    6 | #include <thrust/device_vector.h>\n      |          ^~~~~~~~~~~~~~~~~~~~~~~~\n1 error generated when compiling for gfx942.\nfailed to execute:/opt/rocm-7.2.4/lib/llvm/bin/clang++ "
+        },
+        "gfx1100": {
+          "returncode": 1,
+          "status": "missing_optional_lib",
+          "compile_time_s": 0.4353,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/05_thrust_reduce.hip:6:10: fatal error: 'thrust/device_vector.h' file not found\n    6 | #include <thrust/device_vector.h>\n      |          ^~~~~~~~~~~~~~~~~~~~~~~~\n1 error generated when compiling for gfx1100.\nfailed to execute:/opt/rocm-7.2.4/lib/llvm/bin/clang++"
+        }
+      }
+    },
+    {
+      "sample": "06_custom_reduce.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 2,
+          "rule_ids": [
+            "CF-W64-001",
+            "CF-W64-002"
+          ],
+          "has_wave64_error": true
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 1,
+          "status": "hipcc_error",
+          "compile_time_s": 0.4774,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/06_custom_reduce.hip:63:5: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]\n   63 |     hipMalloc(&input, n * sizeof(float));\n      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n/tmp/crossfire_hipcc_bench_vb4kif"
+        },
+        "gfx1100": {
+          "returncode": 1,
+          "status": "hipcc_error",
+          "compile_time_s": 0.4603,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/06_custom_reduce.hip:63:5: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]\n   63 |     hipMalloc(&input, n * sizeof(float));\n      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n/tmp/crossfire_hipcc_bench_vb4kif"
+        }
+      }
+    },
+    {
+      "sample": "07_pytorch_ext.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 1,
+          "status": "missing_optional_lib",
+          "compile_time_s": 0.449,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/07_pytorch_ext.hip:10:10: fatal error: 'torch/extension.h' file not found\n   10 | #include <torch/extension.h>\n      |          ^~~~~~~~~~~~~~~~~~~\n1 error generated when compiling for gfx942.\nfailed to execute:/opt/rocm-7.2.4/lib/llvm/bin/clang++  --offload-arch="
+        },
+        "gfx1100": {
+          "returncode": 1,
+          "status": "missing_optional_lib",
+          "compile_time_s": 0.4469,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/07_pytorch_ext.hip:10:10: fatal error: 'torch/extension.h' file not found\n   10 | #include <torch/extension.h>\n      |          ^~~~~~~~~~~~~~~~~~~\n1 error generated when compiling for gfx1100.\nfailed to execute:/opt/rocm-7.2.4/lib/llvm/bin/clang++  --offload-arch"
+        }
+      }
+    },
+    {
+      "sample": "08_conv2d.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 1,
+          "rule_ids": [
+            "CF-LIB-001"
+          ],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 1,
+          "rule_ids": [
+            "CF-LIB-001"
+          ]
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 1,
+          "status": "missing_optional_lib",
+          "compile_time_s": 0.4491,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/08_conv2d.hip:6:10: fatal error: 'cudnn_v2.h' file not found\n    6 | #include <cudnn_v2.h>\n      |          ^~~~~~~~~~~~\n1 error generated when compiling for gfx942.\nfailed to execute:/opt/rocm-7.2.4/lib/llvm/bin/clang++  --offload-arch=gfx942 -O3  -c -x hip -o \"/"
+        },
+        "gfx1100": {
+          "returncode": 1,
+          "status": "missing_optional_lib",
+          "compile_time_s": 0.4529,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/08_conv2d.hip:6:10: fatal error: 'cudnn_v2.h' file not found\n    6 | #include <cudnn_v2.h>\n      |          ^~~~~~~~~~~~\n1 error generated when compiling for gfx1100.\nfailed to execute:/opt/rocm-7.2.4/lib/llvm/bin/clang++  --offload-arch=gfx1100 -O3  -c -x hip -o "
+        }
+      }
+    },
+    {
+      "sample": "09_hello_world.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.115,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0508,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "10_dot_product.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9939,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9994,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "11_reduction.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9789,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9836,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "12_scan.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9943,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9775,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "13_transpose.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9749,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9978,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "14_histogram.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0016,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0227,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "15_sort.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0036,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9924,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "16_atomic.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0399,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0093,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "17_streams.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.067,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9823,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "18_events.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9978,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0058,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "19_textures.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 5,
+          "rule_ids": [
+            "CF-CDNA-001"
+          ],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 1,
+          "status": "hipcc_error",
+          "compile_time_s": 0.4978,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/19_textures.hip:16:21: error: 'tex2D<float, nullptr>' is unavailable: The image/texture API not supported on the device\n   16 |         float val = tex2D<float>(tex, (float)x, (float)y);\n      |                     ^\n/opt/rocm-7.2.4/lib/llvm/bin/../../../include/h"
+        },
+        "gfx1100": {
+          "returncode": 1,
+          "status": "hipcc_error",
+          "compile_time_s": 0.487,
+          "error_excerpt": "/tmp/crossfire_hipcc_bench_vb4kifcc/19_textures.hip:31:5: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]\n   31 |     hipMallocPitch(&d_input, &d_pitch, WIDTH * sizeof(float), HEIGHT);\n      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
+        }
+      }
+    },
+    {
+      "sample": "20_flash_attn.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0301,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0436,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "21_non_pow2_grid.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.0063,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 1.031,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "22_ballot_64bit.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9861,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9787,
+          "error_excerpt": ""
+        }
+      }
+    },
+    {
+      "sample": "23_wave64_shuffle_reduce.cu",
+      "audit": {
+        "cdna": {
+          "finding_count": 0,
+          "rule_ids": [],
+          "has_wave64_error": false
+        },
+        "rdna": {
+          "finding_count": 0,
+          "rule_ids": []
+        }
+      },
+      "archs": {
+        "gfx942": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.995,
+          "error_excerpt": ""
+        },
+        "gfx1100": {
+          "returncode": 0,
+          "status": "compiled",
+          "compile_time_s": 0.9914,
+          "error_excerpt": ""
+        }
+      }
+    }
+  ]
+}
