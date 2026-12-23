@@ -129,9 +129,9 @@ def _retrieve_rag_context(cuda_source: str) -> str:
     """Best-effort RAG context lookup; returns empty string when unavailable."""
     try:
         from crossfire.config import settings
-        from crossfire.rag.retriever import RAGRetriever
+        from crossfire.rag.retriever import get_rag_retriever
 
-        retriever = RAGRetriever()
+        retriever = get_rag_retriever()
         chunks = retriever.retrieve(cuda_source, top_k=settings.rag_top_k)
         return "\n\n---\n\n".join(chunks)
     except Exception:  # noqa: BLE001
@@ -230,44 +230,43 @@ def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
     out_root = Path(args.output) if args.output and args.output != "-" else source_dir
     out_root.mkdir(parents=True, exist_ok=True)
 
-    ported_files: list[dict[str, Any]] = []
-    all_ok = True
+    async def _run_all_units() -> tuple[list[dict[str, Any]], bool]:
+        ported: list[dict[str, Any]] = []
+        ok_all = True
+        for unit in dag:
+            rel_path = Path(unit["path"])
+            cu_path = source_dir / rel_path
+            if not cu_path.is_file():
+                continue
+            cuda_source = cu_path.read_text(encoding="utf-8", errors="replace")
+            include_dirs = unit.get("include_dirs", [])
 
-    for unit in dag:
-        rel_path = Path(unit["path"])
-        cu_path = source_dir / rel_path
-        if not cu_path.is_file():
-            continue
-        cuda_source = cu_path.read_text(encoding="utf-8", errors="replace")
-        include_dirs = unit.get("include_dirs", [])
+            if args.no_sandbox:
+                try:
+                    translated_code, meta = await _port_no_sandbox(
+                        cuda_source, cu_path.name, args.provider
+                    )
+                    ok = bool(translated_code.strip())
+                except Exception as exc:  # noqa: BLE001
+                    sys.stderr.write(f"Error porting {cu_path}: {exc}\n")
+                    translated_code = ""
+                    meta = {"error": str(exc)}
+                    ok = False
+            else:
+                from crossfire.agents.graph import run_agent
 
-        if args.no_sandbox:
-            try:
-                translated_code, meta = asyncio.run(
-                    _port_no_sandbox(cuda_source, cu_path.name, args.provider)
-                )
-                ok = bool(translated_code.strip())
-            except Exception as exc:  # noqa: BLE001
-                sys.stderr.write(f"Error porting {cu_path}: {exc}\n")
-                translated_code = ""
-                meta = {"error": str(exc)}
-                ok = False
-        else:
-            from crossfire.agents.graph import run_agent
+                prev_env_provider = os.environ.get("CROSSFIRE_PROVIDER")
+                prev_settings_provider = None
+                settings_obj = None
+                if args.provider != "auto":
+                    from crossfire.config import settings as settings_obj
 
-            prev_env_provider = os.environ.get("CROSSFIRE_PROVIDER")
-            prev_settings_provider = None
-            settings_obj = None
-            if args.provider != "auto":
-                from crossfire.config import settings as settings_obj
-
-                prev_settings_provider = settings_obj.crossfire_provider
-                os.environ["CROSSFIRE_PROVIDER"] = args.provider
-                settings_obj.crossfire_provider = args.provider
-            try:
-                job_id = f"cli-{uuid.uuid4().hex[:8]}"
-                result = asyncio.run(
-                    run_agent(
+                    prev_settings_provider = settings_obj.crossfire_provider
+                    os.environ["CROSSFIRE_PROVIDER"] = args.provider
+                    settings_obj.crossfire_provider = args.provider
+                try:
+                    job_id = f"cli-{uuid.uuid4().hex[:8]}"
+                    result = await run_agent(
                         job_id=job_id,
                         cuda_source=cuda_source,
                         filename=cu_path.name,
@@ -277,39 +276,41 @@ def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
                         allowed_include_roots=[str(source_dir)],
                         provider=args.provider,
                     )
-                )
-            finally:
-                if settings_obj is not None:
-                    settings_obj.crossfire_provider = prev_settings_provider
-                if args.provider != "auto":
-                    if prev_env_provider is None:
-                        os.environ.pop("CROSSFIRE_PROVIDER", None)
-                    else:
-                        os.environ["CROSSFIRE_PROVIDER"] = prev_env_provider
-            translated_code = result.translated_code or ""
-            ok = result.status.value == "done"
-            meta = {
-                "job_id": result.job_id,
-                "status": result.status.value,
-                "verification_level": result.verification_level.value,
-            }
-            if result.error:
-                meta["error"] = result.error
+                finally:
+                    if settings_obj is not None:
+                        settings_obj.crossfire_provider = prev_settings_provider
+                    if args.provider != "auto":
+                        if prev_env_provider is None:
+                            os.environ.pop("CROSSFIRE_PROVIDER", None)
+                        else:
+                            os.environ["CROSSFIRE_PROVIDER"] = prev_env_provider
+                translated_code = result.translated_code or ""
+                ok = result.status.value == "done"
+                meta = {
+                    "job_id": result.job_id,
+                    "status": result.status.value,
+                    "verification_level": result.verification_level.value,
+                }
+                if result.error:
+                    meta["error"] = result.error
 
-        out_hip = out_root / rel_path.with_suffix(".hip")
-        if translated_code:
-            _write_output(translated_code, str(out_hip))
+            out_hip = out_root / rel_path.with_suffix(".hip")
+            if translated_code:
+                _write_output(translated_code, str(out_hip))
 
-        ported_files.append({
-            "source": unit["path"],
-            "output": str(out_hip),
-            "dependencies": unit.get("dependencies", []),
-            "include_dirs": include_dirs,
-            "success": ok,
-            **meta,
-        })
-        if not ok:
-            all_ok = False
+            ported.append({
+                "source": unit["path"],
+                "output": str(out_hip),
+                "dependencies": unit.get("dependencies", []),
+                "include_dirs": include_dirs,
+                "success": ok,
+                **meta,
+            })
+            if not ok:
+                ok_all = False
+        return ported, ok_all
+
+    ported_files, all_ok = asyncio.run(_run_all_units())
 
     patch_path = None
     if build_res.combined_patch:

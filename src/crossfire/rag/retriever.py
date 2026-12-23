@@ -12,6 +12,7 @@ manually beforehand.
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from loguru import logger
@@ -254,3 +255,34 @@ class RAGRetriever:
             return self._collection.count()
         except Exception:  # noqa: BLE001
             return 0
+
+
+_RETRIEVER_CACHE: dict[tuple, RAGRetriever] = {}
+_RETRIEVER_CACHE_LOCK = threading.Lock()
+
+
+def get_rag_retriever(persist_dir: str | None = None) -> RAGRetriever:
+    """Return a cached RAGRetriever instance for the current ChromaDB settings."""
+    cache_key = (
+        persist_dir,
+        settings.chroma_available,
+        settings.chroma_host,
+        settings.chroma_port,
+        settings.chroma_persist_dir,
+        settings.embedding_model,
+    )
+    retriever = _RETRIEVER_CACHE.get(cache_key)
+    if retriever is not None:
+        return retriever
+    with _RETRIEVER_CACHE_LOCK:
+        retriever = _RETRIEVER_CACHE.get(cache_key)
+        if retriever is None:
+            retriever = RAGRetriever(persist_dir=persist_dir)
+            _RETRIEVER_CACHE[cache_key] = retriever
+    return retriever
+
+
+def reset_rag_retriever_cache() -> None:
+    """Clear cached RAGRetriever instances (useful in tests)."""
+    with _RETRIEVER_CACHE_LOCK:
+        _RETRIEVER_CACHE.clear()
