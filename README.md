@@ -115,8 +115,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Pin a release tag (e.g. @v1.0.0rc1) or full commit SHA in production workflows
-      - uses: VampFay/crossfire-cuda-to-rocm/.github/actions/audit@v1.0.0rc1
+      # Pin a release tag (e.g. @v1.0.0) or full commit SHA in production workflows
+      - uses: VampFay/crossfire-cuda-to-rocm/.github/actions/audit@v1.0.0
         with:
           path: "src/"
           target: "cdna"

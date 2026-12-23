@@ -2321,14 +2321,18 @@ def audit_path(
     root = target_path.resolve()
     files_to_scan: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(target_path, followlinks=False):
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if not _is_excluded(
-                (Path(dirpath) / d).resolve().relative_to(root).as_posix(),
-                merged_excludes,
-            )
-        )
+        safe_dirnames: list[str] = []
+        for d in sorted(dirnames):
+            dir_candidate = Path(dirpath) / d
+            if dir_candidate.is_symlink():
+                continue
+            try:
+                rel_dir = dir_candidate.resolve().relative_to(root).as_posix()
+            except (OSError, ValueError):
+                continue
+            if not _is_excluded(rel_dir, merged_excludes):
+                safe_dirnames.append(d)
+        dirnames[:] = safe_dirnames
         for fname in sorted(filenames):
             candidate = Path(dirpath) / fname
             if candidate.is_symlink():
@@ -2550,7 +2554,7 @@ def format_sarif(findings: list[AuditFinding]) -> str:
     try:
         from crossfire import __version__ as _driver_version
     except ImportError:
-        _driver_version = "1.0.0rc1"
+        _driver_version = "1.0.0"
 
     sarif = {
         "$schema": _SARIF_SCHEMA,

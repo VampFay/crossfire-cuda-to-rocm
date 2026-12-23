@@ -5,6 +5,18 @@ All notable changes to `crossfire-rocm` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-23
+
+### Fixed
+- Guarded symlinked directories in `wave64_auditor.audit_path()` so external or broken directory symlinks no longer raise `ValueError`.
+- Packaged curated ROCm RAG chunks under `crossfire.rag.corpus` so `RAGRetriever._auto_populate()` works both in-repo and from installed PyPI wheels.
+- Removed syntax-breaking inline `# TODO` injection in `build_migrator.migrate_setup_py()` for single-line `extra_compile_args` dicts.
+- Scoped `migration.planner.inventory_repository()` directory exclusion checks to repo-relative path segments so checkouts under hidden or `build/` parent paths are not skipped.
+- Injected CDNA static audit guidance into `crossfire port --no-sandbox` and restored `ALLOW_STUB_SANDBOX` / `PYTORCH_ROCM_ARCH` environment state in `cli.py`.
+- Replaced `.replace(".cu", ".hip")` with `Path(...).with_suffix(".hip").name` in `agents/nodes.py` and `migration/hipify_adapter.py`.
+- Declared `langchain-core>=0.3.0` explicitly in `pyproject.toml` for LangGraph `RunnableConfig` runtime injection.
+- Updated `Makefile` `install`, `rag`, and `baselines` targets to use editable package installation and `PYTHONPATH=src`.
+
 ## [1.0.0rc1] - 2026-12-19
 
 ### Added
