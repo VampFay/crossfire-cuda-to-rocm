@@ -38,17 +38,17 @@ help:
 # ============================================================
 
 install:
-	cd backend && pip install -r ../requirements.txt
+	pip install -e ".[dev,server]"
 
 # ============================================================
 # Data preparation
 # ============================================================
 
 rag:
-	cd backend && python3 scripts/build_rag.py
+	PYTHONPATH=src python3 backend/scripts/build_rag.py
 
 baselines:
-	cd backend && python3 scripts/generate_baselines.py
+	PYTHONPATH=src python3 backend/scripts/generate_baselines.py
 
 # ============================================================
 # Testing
