@@ -420,7 +420,7 @@ async def translate_node(
     if not rag_context:
         retriever = get_rag_retriever()
         try:
-            chunks = retriever.retrieve(state["cuda_source"], top_k=settings.rag_top_k)
+            chunks = await asyncio.to_thread(retriever.retrieve, state["cuda_source"], top_k=settings.rag_top_k)
             rag_context = "\n\n---\n\n".join(chunks)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{job_id}] RAG retrieval failed: {e}")

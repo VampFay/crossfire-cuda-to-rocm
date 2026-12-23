@@ -7,6 +7,8 @@ This replaces the old in-memory `_jobs` dict in routers/translate.py.
 from __future__ import annotations
 
 import threading
+import time
+from collections import OrderedDict
 
 from loguru import logger
 
@@ -21,7 +23,9 @@ class JobStore:
         self._redis = None  # redis.asyncio.Redis
         self._pool = None   # redis.asyncio.ConnectionPool
         self._sync_redis = None  # lazy sync client for RQ workers
-        self._memory: dict[str, str] = {}  # job_id -> JSON string
+        self._memory: OrderedDict[str, tuple[float, str]] = OrderedDict()
+        self._memory_max_entries: int = 1000
+        self._memory_ttl_seconds: float = 86400.0
         self._lock = threading.Lock()
         self._use_redis = False
         self._init_redis()
@@ -75,6 +79,39 @@ class JobStore:
     def _key(self, job_id: str) -> str:
         return f"crossfire:job:{job_id}"
 
+    def _memory_prune_locked(self, now: float) -> None:
+        cutoff = now - self._memory_ttl_seconds
+        expired = [k for k, (ts, _) in self._memory.items() if ts < cutoff]
+        for k in expired:
+            del self._memory[k]
+        while len(self._memory) > self._memory_max_entries:
+            self._memory.popitem(last=False)
+
+    def _memory_set(self, job_id: str, data: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._memory[job_id] = (now, data)
+            self._memory.move_to_end(job_id)
+            self._memory_prune_locked(now)
+
+    def _memory_get(self, job_id: str) -> str | None:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._memory.get(job_id)
+            if entry is None:
+                return None
+            ts, data = entry
+            if (now - ts) > self._memory_ttl_seconds:
+                del self._memory[job_id]
+                return None
+            return data
+
+    def _memory_values(self) -> list[str]:
+        now = time.monotonic()
+        with self._lock:
+            self._memory_prune_locked(now)
+            return [data for _, data in self._memory.values()]
+
     async def aclose(self) -> None:
         """Close async/sync Redis clients and connection pools."""
         if self._redis is not None:
@@ -103,8 +140,7 @@ class JobStore:
         if self._use_redis and self._redis is not None:
             await self._redis.setex(self._key(job_id), 86400, data)
         else:
-            with self._lock:
-                self._memory[job_id] = data
+            self._memory_set(job_id, data)
 
     async def aget(self, job_id: str) -> TranslationResult | None:
         """Get a translation result by job_id asynchronously."""
@@ -112,8 +148,7 @@ class JobStore:
             if self._use_redis and self._redis is not None:
                 data = await self._redis.get(self._key(job_id))
             else:
-                with self._lock:
-                    data = self._memory.get(job_id)
+                data = self._memory_get(job_id)
 
             if not data:
                 return None
@@ -152,8 +187,7 @@ class JobStore:
             results.sort(key=lambda r: r.created_at, reverse=True)
             return results[:limit]
 
-        with self._lock:
-            items = list(self._memory.values())
+        items = self._memory_values()
         results = []
         for data in items:
             try:
@@ -201,8 +235,7 @@ class JobStore:
         if self._use_redis:
             self._get_sync_redis().setex(self._key(job_id), 86400, data)
         else:
-            with self._lock:
-                self._memory[job_id] = data
+            self._memory_set(job_id, data)
 
     def get(self, job_id: str) -> TranslationResult | None:
         """Get a translation result by job_id synchronously."""
@@ -210,8 +243,7 @@ class JobStore:
             if self._use_redis:
                 data = self._get_sync_redis().get(self._key(job_id))
             else:
-                with self._lock:
-                    data = self._memory.get(job_id)
+                data = self._memory_get(job_id)
 
             if not data:
                 return None
@@ -248,8 +280,7 @@ class JobStore:
             results.sort(key=lambda r: r.created_at, reverse=True)
             return results[:limit]
 
-        with self._lock:
-            items = list(self._memory.values())
+        items = self._memory_values()
         results = []
         for data in items:
             try:
