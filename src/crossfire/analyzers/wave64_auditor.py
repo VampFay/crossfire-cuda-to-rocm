@@ -300,140 +300,40 @@ class _LineIndex:
         return self.lines[idx].rstrip("\r").strip()
 
 
+_CPP_LEX_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*[\s\S]*?(?:\*/|\Z)"
+    r'|R"([^()\\\n ]*)\([\s\S]*?(?:\)\1"|\Z)'
+    r'|"(?:\\[\s\S]|[^"\\])*(?:"|\Z)'
+    r"|'(?:\\[\s\S]|[^'\\])*(?:'|\Z)",
+)
+_NON_NEWLINE_RE = re.compile(r"[^\n]")
+
+
+def _blank_preserving_newlines(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if "\n" not in token:
+        return " " * len(token)
+    return _NON_NEWLINE_RE.sub(" ", token)
+
+
+def _blank_comments_only(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if token.startswith(("//", "/*")):
+        if "\n" not in token:
+            return " " * len(token)
+        return _NON_NEWLINE_RE.sub(" ", token)
+    return token
+
+
 def _strip_cpp_comments_and_strings(source: str) -> str:
     """Replace comments and string/char literals with spaces while preserving newlines."""
-    out: list[str] = []
-    n = len(source)
-    i = 0
-    while i < n:
-        ch = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-
-        if ch == "/" and nxt == "/":
-            out.append("  ")
-            i += 2
-            while i < n and source[i] != "\n":
-                out.append(" ")
-                i += 1
-            continue
-
-        if ch == "/" and nxt == "*":
-            out.append("  ")
-            i += 2
-            while i < n:
-                if source[i] == "*" and i + 1 < n and source[i + 1] == "/":
-                    out.append("  ")
-                    i += 2
-                    break
-                out.append("\n" if source[i] == "\n" else " ")
-                i += 1
-            continue
-
-        if ch == "R" and nxt == '"':
-            j = i + 2
-            while j < n and source[j] not in ("(", "\\", "\n", " "):
-                j += 1
-            if j < n and source[j] == "(":
-                delim = source[i + 2 : j]
-                end_marker = ")" + delim + '"'
-                end_idx = source.find(end_marker, j + 1)
-                if end_idx == -1:
-                    for c in source[i:]:
-                        out.append("\n" if c == "\n" else " ")
-                    break
-                end_pos = end_idx + len(end_marker)
-                for c in source[i:end_pos]:
-                    out.append("\n" if c == "\n" else " ")
-                i = end_pos
-                continue
-
-        if ch in ('"', "'"):
-            quote = ch
-            out.append(" ")
-            i += 1
-            while i < n:
-                c = source[i]
-                out.append("\n" if c == "\n" else " ")
-                i += 1
-                if c == "\\" and i < n:
-                    out.append("\n" if source[i] == "\n" else " ")
-                    i += 1
-                    continue
-                if c == quote:
-                    break
-            continue
-
-        out.append(ch)
-        i += 1
-
-    return "".join(out)
+    return _CPP_LEX_RE.sub(_blank_preserving_newlines, source)
 
 
 def _mask_cpp_comments_only(source: str) -> str:
     """Replace C/C++ comments with spaces while preserving string literals and newlines."""
-    out: list[str] = []
-    n = len(source)
-    i = 0
-    while i < n:
-        ch = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-
-        if ch == "/" and nxt == "/":
-            out.append("  ")
-            i += 2
-            while i < n and source[i] != "\n":
-                out.append(" ")
-                i += 1
-            continue
-
-        if ch == "/" and nxt == "*":
-            out.append("  ")
-            i += 2
-            while i < n:
-                if source[i] == "*" and i + 1 < n and source[i + 1] == "/":
-                    out.append("  ")
-                    i += 2
-                    break
-                out.append("\n" if source[i] == "\n" else " ")
-                i += 1
-            continue
-
-        if ch == "R" and nxt == '"':
-            j = i + 2
-            while j < n and source[j] not in ("(", "\\", "\n", " "):
-                j += 1
-            if j < n and source[j] == "(":
-                delim = source[i + 2 : j]
-                end_marker = ")" + delim + '"'
-                end_idx = source.find(end_marker, j + 1)
-                if end_idx == -1:
-                    out.append(source[i:])
-                    break
-                end_pos = end_idx + len(end_marker)
-                out.append(source[i:end_pos])
-                i = end_pos
-                continue
-
-        if ch in ('"', "'"):
-            quote = ch
-            out.append(ch)
-            i += 1
-            while i < n:
-                c = source[i]
-                out.append(c)
-                i += 1
-                if c == "\\" and i < n:
-                    out.append(source[i])
-                    i += 1
-                    continue
-                if c == quote:
-                    break
-            continue
-
-        out.append(ch)
-        i += 1
-
-    return "".join(out)
+    return _CPP_LEX_RE.sub(_blank_comments_only, source)
 
 
 def _mask_hash_comments(source: str) -> str:
@@ -725,16 +625,31 @@ _GPU_IDENT_RE = re.compile(
 _WARP_SIZE_GUARD_RE = re.compile(r"\bwarp_?[Ss]ize\s*(?:==|!=|>|<|>=|<=)")
 
 
-def _find_device_scope_lines(source: str, code_only: str) -> set[int]:
+def _find_device_scope_lines(
+    source: str,
+    code_only: str,
+    *,
+    parsed_tree: tuple[bytes, Any] | None = None,
+) -> set[int]:
     """Return 1-indexed lines inside ``__global__`` or ``__device__`` functions."""
     device_lines: set[int] = set()
 
     # Pass 1: tree-sitter function_definition ranges
-    parser = _get_tree_sitter_parser()
-    if parser is not None:
+    if parsed_tree is not None:
+        source_bytes, tree = parsed_tree
+    else:
+        parser = _get_tree_sitter_parser()
+        if parser is not None:
+            try:
+                source_bytes = source.encode("utf-8")
+                tree = parser.parse(source_bytes)
+            except (UnicodeDecodeError, RuntimeError, TypeError, ValueError):
+                source_bytes, tree = b"", None
+        else:
+            source_bytes, tree = b"", None
+
+    if tree is not None:
         try:
-            source_bytes = source.encode("utf-8")
-            tree = parser.parse(source_bytes)
 
             def _visit_fn(node) -> None:
                 if node.type == "function_definition":
@@ -1215,17 +1130,20 @@ def _run_tree_sitter_audit(
     suppressed_lines: dict[int, set[str] | None],
     ignore_rules: frozenset[str],
     cuda_only_lines: set[int],
+    parsed_tree: tuple[bytes, Any] | None = None,
 ) -> None:
     """Run AST-based checks via tree-sitter when available."""
-    parser = _get_tree_sitter_parser()
-    if parser is None:
-        return
-
-    try:
-        source_bytes = source.encode("utf-8")
-        tree = parser.parse(source_bytes)
-    except (UnicodeDecodeError, RuntimeError, TypeError, ValueError):
-        return
+    if parsed_tree is not None:
+        source_bytes, tree = parsed_tree
+    else:
+        parser = _get_tree_sitter_parser()
+        if parser is None:
+            return
+        try:
+            source_bytes = source.encode("utf-8")
+            tree = parser.parse(source_bytes)
+        except (UnicodeDecodeError, RuntimeError, TypeError, ValueError):
+            return
 
     def _text(node) -> str:
         return source_bytes[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
@@ -1546,6 +1464,7 @@ def _run_regex_audit(
     suppressed_lines: dict[int, set[str] | None],
     ignore_rules: frozenset[str],
     cuda_only_lines: set[int],
+    parsed_tree: tuple[bytes, Any] | None = None,
 ) -> None:
     """Run deterministic regex checks on comment/string-masked source."""
     if _is_build_file(filename):
@@ -1592,7 +1511,7 @@ def _run_regex_audit(
 
     code_only = _strip_cpp_comments_and_strings(source)
     comments_masked = _mask_cpp_comments_only(source)
-    device_lines = _find_device_scope_lines(source, code_only)
+    device_lines = _find_device_scope_lines(source, code_only, parsed_tree=parsed_tree)
     code_lines = code_only.split("\n")
 
     # CF-W64-001: Hardcoded warp size 32 / lane math (bit-math requires GPU warp/thread idents)
@@ -2264,7 +2183,16 @@ def audit_source(
     findings: list[AuditFinding] = []
     seen: set[tuple[str, int, int]] = set()
 
+    parsed_tree: tuple[bytes, Any] | None = None
     if not _is_build_file(filename):
+        parser = _get_tree_sitter_parser()
+        if parser is not None:
+            try:
+                source_bytes = source.encode("utf-8")
+                parsed_tree = (source_bytes, parser.parse(source_bytes))
+            except (UnicodeDecodeError, RuntimeError, TypeError, ValueError):
+                parsed_tree = None
+
         _run_tree_sitter_audit(
             source,
             filename,
@@ -2274,6 +2202,7 @@ def audit_source(
             suppressed_lines=suppressed_lines,
             ignore_rules=effective_ignores,
             cuda_only_lines=cuda_only_lines,
+            parsed_tree=parsed_tree,
         )
 
     _run_regex_audit(
@@ -2286,6 +2215,7 @@ def audit_source(
         suppressed_lines=suppressed_lines,
         ignore_rules=effective_ignores,
         cuda_only_lines=cuda_only_lines,
+        parsed_tree=parsed_tree,
     )
 
     if norm_target == "all":

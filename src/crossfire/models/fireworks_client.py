@@ -178,6 +178,13 @@ class FireworksClient(BaseModelClient):
 # Smoke test
 # ============================================================
 
+    async def aclose(self) -> None:
+        """Close the underlying AsyncOpenAI HTTP client."""
+        close_fn = getattr(self.client, "close", None)
+        if callable(close_fn):
+            await close_fn()
+
+
 async def _smoke_test():
     """Quick smoke test — run with: python -m app.models.fireworks_client"""
     if not settings.fireworks_api_key:

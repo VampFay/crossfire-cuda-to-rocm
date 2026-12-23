@@ -165,7 +165,12 @@ async def _port_no_sandbox(
             from crossfire.models.registry import ProviderRegistry
 
             client = ProviderRegistry().get_client(provider=provider)
-            response = await client.translate(cuda_source, rag_context=rag_context)
+            try:
+                response = await client.translate(cuda_source, rag_context=rag_context)
+            finally:
+                aclose = getattr(client, "aclose", None)
+                if callable(aclose):
+                    await aclose()
             return response.code, {
                 "provider": provider,
                 "model": response.model_name or provider,
@@ -182,7 +187,12 @@ async def _port_no_sandbox(
             from crossfire.models.registry import ProviderRegistry
 
             client = ProviderRegistry().get_client(provider="auto")
-            response = await client.translate(cuda_source, rag_context=rag_context)
+            try:
+                response = await client.translate(cuda_source, rag_context=rag_context)
+            finally:
+                aclose = getattr(client, "aclose", None)
+                if callable(aclose):
+                    await aclose()
             if response.code and not response.used_stub:
                 return response.code, {
                     "provider": "auto",
