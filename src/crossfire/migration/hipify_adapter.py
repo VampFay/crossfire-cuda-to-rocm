@@ -94,7 +94,7 @@ async def _try_hipify_clang(
     with tempfile.TemporaryDirectory(prefix="crossfire_hipify_") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         in_path = tmp_dir / safe_name
-        out_path = tmp_dir / f"hipified.{safe_name.replace('.cu', '.hip')}"
+        out_path = tmp_dir / f"hipified.{Path(safe_name).with_suffix('.hip').name}"
 
         try:
             in_path.write_text(cuda_source, encoding="utf-8")

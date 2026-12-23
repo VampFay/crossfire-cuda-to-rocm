@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
@@ -568,7 +569,7 @@ async def compile_node(
     configurable = (config or {}).get("configurable") or {}
     include_dirs = configurable.get("include_dirs") or []
     allowed_include_roots = configurable.get("allowed_include_roots") or []
-    hip_filename = state["filename"].replace(".cu", ".hip")
+    hip_filename = Path(state["filename"]).with_suffix(".hip").name
     if include_dirs:
         result = await sandbox.compile(
             translated_code,

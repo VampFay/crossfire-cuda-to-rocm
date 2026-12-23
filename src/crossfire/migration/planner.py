@@ -192,8 +192,8 @@ def inventory_repository(repo_path: Path) -> list[FileInventory]:
                 continue
         except OSError:
             continue
-        # Skip hidden, build, and vendor directories
-        parts = path.parts
+        # Skip hidden, build, and vendor directories (relative to repo root only)
+        parts = path.resolve().relative_to(repo_root).parts
         if any(p.startswith(".") or p in {"build", "vendor", "node_modules", "__pycache__"}
                for p in parts):
             continue

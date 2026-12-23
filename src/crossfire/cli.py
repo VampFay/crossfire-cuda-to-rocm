@@ -144,59 +144,78 @@ async def _port_no_sandbox(
     provider: str,
 ) -> tuple[str, dict[str, Any]]:
     """Translate CUDA to HIP without Docker/GPU sandbox execution."""
+    prev_allow_stub = os.environ.get("ALLOW_STUB_SANDBOX")
     os.environ["ALLOW_STUB_SANDBOX"] = "true"
-    rag_context = _retrieve_rag_context(cuda_source)
-
-    if provider != "auto":
-        from crossfire.models.registry import ProviderRegistry
-
-        client = ProviderRegistry().get_client(provider=provider)
-        response = await client.translate(cuda_source, rag_context=rag_context)
-        return response.code, {
-            "provider": provider,
-            "model": response.model_name or provider,
-            "strategy": "llm",
-            "stub_mode": response.used_stub,
-            "tokens_used": response.tokens_used,
-            "cost_usd": response.cost_usd,
-            "sandbox": "disabled",
-        }
-
-    # In auto mode without sandbox, try ProviderRegistry first if configured
-    # with a real (non-stub) backend, otherwise fall back to deterministic HIPIFY.
     try:
-        from crossfire.models.registry import ProviderRegistry
+        rag_context = _retrieve_rag_context(cuda_source)
+        try:
+            from crossfire.agents.nodes import _build_static_audit_guidance
 
-        client = ProviderRegistry().get_client(provider="auto")
-        response = await client.translate(cuda_source, rag_context=rag_context)
-        if response.code and not response.used_stub:
+            audit_section = _build_static_audit_guidance(cuda_source, filename)
+            if audit_section:
+                rag_context = (
+                    f"{rag_context}\n\n{audit_section}" if rag_context else audit_section
+                )
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).debug(
+                "Static audit guidance skipped in --no-sandbox mode: %s", exc
+            )
+
+        if provider != "auto":
+            from crossfire.models.registry import ProviderRegistry
+
+            client = ProviderRegistry().get_client(provider=provider)
+            response = await client.translate(cuda_source, rag_context=rag_context)
             return response.code, {
-                "provider": "auto",
-                "model": response.model_name or "auto",
+                "provider": provider,
+                "model": response.model_name or provider,
                 "strategy": "llm",
-                "stub_mode": False,
+                "stub_mode": response.used_stub,
                 "tokens_used": response.tokens_used,
                 "cost_usd": response.cost_usd,
                 "sandbox": "disabled",
             }
-    except Exception as exc:  # noqa: BLE001
-        logging.getLogger(__name__).debug("Auto provider lookup fell back to HIPIFY: %s", exc)
 
-    from crossfire.migration.hipify_adapter import hipify_file
+        # In auto mode without sandbox, try ProviderRegistry first if configured
+        # with a real (non-stub) backend, otherwise fall back to deterministic HIPIFY.
+        try:
+            from crossfire.models.registry import ProviderRegistry
 
-    hipified = await hipify_file(cuda_source, filename)
-    if hipified is None:
-        raise RuntimeError("No LLM provider available and HIPIFY returned no output.")
+            client = ProviderRegistry().get_client(provider="auto")
+            response = await client.translate(cuda_source, rag_context=rag_context)
+            if response.code and not response.used_stub:
+                return response.code, {
+                    "provider": "auto",
+                    "model": response.model_name or "auto",
+                    "strategy": "llm",
+                    "stub_mode": False,
+                    "tokens_used": response.tokens_used,
+                    "cost_usd": response.cost_usd,
+                    "sandbox": "disabled",
+                }
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).debug("Auto provider lookup fell back to HIPIFY: %s", exc)
 
-    return hipified, {
-        "provider": "hipify",
-        "model": "deterministic",
-        "strategy": "mechanical",
-        "stub_mode": False,
-        "tokens_used": 0,
-        "cost_usd": 0.0,
-        "sandbox": "disabled",
-    }
+        from crossfire.migration.hipify_adapter import hipify_file
+
+        hipified = await hipify_file(cuda_source, filename)
+        if hipified is None:
+            raise RuntimeError("No LLM provider available and HIPIFY returned no output.")
+
+        return hipified, {
+            "provider": "hipify",
+            "model": "deterministic",
+            "strategy": "mechanical",
+            "stub_mode": False,
+            "tokens_used": 0,
+            "cost_usd": 0.0,
+            "sandbox": "disabled",
+        }
+    finally:
+        if prev_allow_stub is None:
+            os.environ.pop("ALLOW_STUB_SANDBOX", None)
+        else:
+            os.environ["ALLOW_STUB_SANDBOX"] = prev_allow_stub
 
 
 def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
@@ -427,23 +446,32 @@ async def _run_verify(
     from crossfire.config import settings
     from crossfire.sandbox.compiler import SandboxClient
 
+    prev_env_arch = os.environ.get("PYTORCH_ROCM_ARCH")
+    prev_settings_arch = settings.pytorch_rocm_arch
     os.environ["PYTORCH_ROCM_ARCH"] = arch
     settings.pytorch_rocm_arch = arch
 
-    hip_source = hip_path.read_text(encoding="utf-8")
-    inputs, baseline_outputs = _load_verify_fixtures(hip_path, baseline_arg)
+    try:
+        hip_source = hip_path.read_text(encoding="utf-8")
+        inputs, baseline_outputs = _load_verify_fixtures(hip_path, baseline_arg)
 
-    sandbox = SandboxClient()
-    use_direct = not sandbox.is_available() and sandbox.is_direct_mode()
-    compile_kwargs: dict[str, Any] = {"filename": hip_path.name}
-    if hip_platform != "amd":
-        compile_kwargs["hip_platform"] = hip_platform
+        sandbox = SandboxClient()
+        use_direct = not sandbox.is_available() and sandbox.is_direct_mode()
+        compile_kwargs: dict[str, Any] = {"filename": hip_path.name}
+        if hip_platform != "amd":
+            compile_kwargs["hip_platform"] = hip_platform
 
-    compile_result = (
-        await sandbox.compile_direct(hip_source, **compile_kwargs)
-        if use_direct
-        else await sandbox.compile(hip_source, **compile_kwargs)
-    )
+        compile_result = (
+            await sandbox.compile_direct(hip_source, **compile_kwargs)
+            if use_direct
+            else await sandbox.compile(hip_source, **compile_kwargs)
+        )
+    finally:
+        settings.pytorch_rocm_arch = prev_settings_arch
+        if prev_env_arch is None:
+            os.environ.pop("PYTORCH_ROCM_ARCH", None)
+        else:
+            os.environ["PYTORCH_ROCM_ARCH"] = prev_env_arch
 
     run_result = None
     diff_result = None
