@@ -121,13 +121,7 @@ class RAGRetriever:
         the team to run build_rag.py manually.
         """
         try:
-            # Add scripts/ to path so we can import build_rag
-            import sys
-            scripts_dir = Path(__file__).parent.parent.parent / "scripts"
-            if str(scripts_dir) not in sys.path:
-                sys.path.insert(0, str(scripts_dir))
-
-            from build_rag import CURATED_CHUNKS  # type: ignore
+            from crossfire.rag.corpus import CURATED_CHUNKS
 
             ids = [chunk["id"] for chunk in CURATED_CHUNKS]
             documents = [chunk["text"] for chunk in CURATED_CHUNKS]
@@ -142,7 +136,7 @@ class RAGRetriever:
             logger.info(f"Auto-populated RAG with {len(documents)} curated chunks")
 
         except ImportError as e:
-            logger.warning(f"Could not import CURATED_CHUNKS from build_rag.py: {e}")
+            logger.warning(f"Could not import CURATED_CHUNKS from crossfire.rag.corpus: {e}")
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Auto-populate failed: {e}")
 

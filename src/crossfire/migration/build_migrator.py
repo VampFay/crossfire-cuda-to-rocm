@@ -119,7 +119,7 @@ def migrate_setup_py(content: str) -> tuple[str, list[str]]:
         if re.search(r"['\"]nvcc['\"]\s*:", modified):
             modified = re.sub(
                 r"(['\"])nvcc\1(\s*:)",
-                r"\1hipcc\1\2  # TODO(crossfire): verify ROCm hipcc flags",
+                r"\1hipcc\1\2",
                 modified,
             )
             notes.append("Updated extra_compile_args key 'nvcc' -> 'hipcc'.")
