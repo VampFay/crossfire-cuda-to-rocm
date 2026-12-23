@@ -27,11 +27,12 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from loguru import logger
 
@@ -212,26 +213,42 @@ class SandboxClient:
     # Availability & policy checks
     # ============================================================
 
+    _AVAILABILITY_TTL_SECONDS = 15.0
+    _availability_cache: ClassVar[dict[str, tuple[float, bool]]] = {}
+    _availability_lock: ClassVar[threading.Lock] = threading.Lock()
+
+    @classmethod
+    def reset_availability_cache(cls) -> None:
+        """Clear cached Docker availability probe results."""
+        with cls._availability_lock:
+            cls._availability_cache.clear()
+
     def is_available(self) -> bool:
-        """Check if Docker and the configured sandbox container are available."""
+        """Check if Docker and the configured sandbox container are available (TTL-cached)."""
+        now = time.monotonic()
+        with self._availability_lock:
+            cached = self._availability_cache.get(self.container)
+            if cached is not None and (now - cached[0]) < self._AVAILABILITY_TTL_SECONDS:
+                return cached[1]
+
+        available = False
         try:
             docker_check = subprocess.run(
                 ["docker", "--version"],
                 check=False, capture_output=True, text=True, timeout=2,
             )
-            if docker_check.returncode != 0:
-                return False
+            if docker_check.returncode == 0:
+                result = subprocess.run(
+                    ["docker", "ps", "--filter", f"name={self.container}", "-q"],
+                    check=False, capture_output=True, text=True, timeout=2,
+                )
+                available = bool(result.stdout.strip())
         except (OSError, subprocess.SubprocessError):
-            return False
+            available = False
 
-        try:
-            result = subprocess.run(
-                ["docker", "ps", "--filter", f"name={self.container}", "-q"],
-                check=False, capture_output=True, text=True, timeout=2,
-            )
-            return bool(result.stdout.strip())
-        except (OSError, subprocess.SubprocessError):
-            return False
+        with self._availability_lock:
+            self._availability_cache[self.container] = (now, available)
+        return available
 
     def is_direct_mode(self) -> bool:
         """True when hipcc is available on PATH and local execution is explicitly allowed."""

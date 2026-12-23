@@ -8,6 +8,7 @@ model, pricing, and Gemma system-message merging.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 from typing import Any, ClassVar
@@ -54,6 +55,7 @@ def load_prompt(name: str, *, required: bool = False) -> str:
     return path.read_text(encoding="utf-8")
 
 
+@lru_cache(maxsize=1)
 def load_translation_prompts() -> tuple[str, str, str]:
     """Load (simple, complex, debug) prompt templates with minimal fallback."""
     simple = load_prompt("simple_syntactic.txt") or _FALLBACK_PROMPT
