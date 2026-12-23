@@ -131,3 +131,86 @@ def test_planner_prunes_ignored_dirs_early(tmp_path: Path) -> None:
     assert len(dag) == 1
     assert dag[0]["path"] == "src/main.cu"
     assert dag[0]["dependencies"] == ["src/helper.cuh"]
+
+
+def test_audit_source_parses_tree_sitter_once(monkeypatch) -> None:
+    """audit_source() must invoke tree-sitter parser.parse() at most once per file."""
+    from crossfire.analyzers import wave64_auditor
+
+    real_parser = wave64_auditor._get_tree_sitter_parser()
+    if real_parser is None:
+        return
+
+    calls = 0
+
+    class CountingParser:
+        def parse(self, data: bytes):
+            nonlocal calls
+            calls += 1
+            return real_parser.parse(data)
+
+    monkeypatch.setattr(wave64_auditor, "_get_tree_sitter_parser", lambda: CountingParser())
+    src = (
+        '__global__ void k(int* out) {\n'
+        '    // __ballot_sync(0xffffffff, 1)\n'
+        '    const char* s = "__ballot_sync(0xffffffff, 1)";\n'
+        '    out[0] = __ballot_sync(0xffffffff, 1);\n'
+        '}\n'
+    )
+    findings = wave64_auditor.audit_source(src, filename="k.cu", target="cdna")
+    assert calls == 1
+    assert any(f.rule_id == "CF-W64-002" for f in findings)
+
+
+def test_cpp_comment_and_string_maskers_preserve_newlines() -> None:
+    """Regex-based comment/string maskers must preserve line count and string literals."""
+    from crossfire.analyzers.wave64_auditor import (
+        _mask_cpp_comments_only,
+        _strip_cpp_comments_and_strings,
+    )
+
+    src = (
+        'int a = 1; // comment\n'
+        '/* multi\nline */\n'
+        'const char* s = "hello /* not comment */";\n'
+        'const char* r = R"DELIM(raw\nstring)DELIM";\n'
+    )
+    code_only = _strip_cpp_comments_and_strings(src)
+    comments_only = _mask_cpp_comments_only(src)
+
+    assert len(code_only) == len(src)
+    assert len(comments_only) == len(src)
+    assert code_only.count("\n") == src.count("\n")
+    assert comments_only.count("\n") == src.count("\n")
+    assert "comment" not in code_only
+    assert "hello" not in code_only
+    assert '"hello /* not comment */"' in comments_only
+    assert "multi" not in comments_only
+
+
+def test_job_store_memory_fallback_is_bounded() -> None:
+    """JobStore in-memory fallback must evict oldest entries past _memory_max_entries."""
+    from crossfire.jobs.store import JobStore
+    from crossfire.schemas import JobStatus, TranslationResult
+
+    store = JobStore.__new__(JobStore)
+    import threading
+    from collections import OrderedDict
+
+    store._redis = None
+    store._pool = None
+    store._sync_redis = None
+    store._use_redis = False
+    store._lock = threading.Lock()
+    store._memory = OrderedDict()
+    store._memory_max_entries = 3
+    store._memory_ttl_seconds = 86400.0
+
+    for i in range(5):
+        res = TranslationResult(job_id=f"job-{i}", status=JobStatus.DONE, cuda_source="int x;", filename="k.cu")
+        store.set(f"job-{i}", res)
+
+    assert len(store._memory) == 3
+    assert store.get("job-0") is None
+    assert store.get("job-1") is None
+    assert store.get("job-4") is not None

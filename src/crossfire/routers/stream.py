@@ -52,7 +52,7 @@ def _build_stream_response(
         try:
             from crossfire.agents.routing import ModelRouter
             from crossfire.analyzers.cuda_analyzer import CudaAnalyzer
-            from crossfire.rag.retriever import RAGRetriever
+            from crossfire.rag.retriever import get_rag_retriever
 
             # Analyze
             yield _format_sse("status", {"state": "analyzing"})
@@ -75,9 +75,9 @@ def _build_stream_response(
             # RAG context
             yield _format_sse("status", {"state": "translating", "model": model_choice.value})
 
-            retriever = RAGRetriever()
+            retriever = get_rag_retriever()
             try:
-                chunks = retriever.retrieve(cuda_source)
+                chunks = await asyncio.to_thread(retriever.retrieve, cuda_source)
                 rag_context = "\n\n---\n\n".join(chunks)
             except Exception:  # noqa: BLE001
                 rag_context = ""
