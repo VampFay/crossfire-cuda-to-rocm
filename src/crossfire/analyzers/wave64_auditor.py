@@ -13,10 +13,12 @@ import hashlib
 import json
 import os
 import re
+import threading
 import tomllib
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -237,28 +239,38 @@ _RULE_CATALOG: dict[str, dict[str, str]] = {
 # Lazy tree-sitter & comment-masking helpers (zero hard deps)
 # ============================================================
 
-_ts_parser = None
+_ts_language = None
 _ts_init_attempted = False
 _ts_available = False
+_ts_init_lock = threading.Lock()
+_ts_thread_local = threading.local()
 
 
 def _get_tree_sitter_parser():
-    """Lazily initialize tree-sitter C/C++ parser without requiring loguru."""
-    global _ts_parser, _ts_init_attempted, _ts_available
-    if _ts_init_attempted:
-        return _ts_parser if _ts_available else None
-    _ts_init_attempted = True
-    try:
-        import tree_sitter
-        import tree_sitter_cpp as ts_cpp
+    """Lazily initialize a thread-local tree-sitter C/C++ parser."""
+    global _ts_language, _ts_init_attempted, _ts_available
+    if not _ts_init_attempted:
+        with _ts_init_lock:
+            if not _ts_init_attempted:
+                _ts_init_attempted = True
+                try:
+                    import tree_sitter
+                    import tree_sitter_cpp as ts_cpp
 
-        language = tree_sitter.Language(ts_cpp.language())
-        _ts_parser = tree_sitter.Parser(language)
-        _ts_available = True
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
-        _ts_parser = None
-        _ts_available = False
-    return _ts_parser
+                    _ts_language = tree_sitter.Language(ts_cpp.language())
+                    _ts_available = True
+                except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+                    _ts_language = None
+                    _ts_available = False
+    if not _ts_available or _ts_language is None:
+        return None
+    parser = getattr(_ts_thread_local, "parser", None)
+    if parser is None:
+        import tree_sitter
+
+        parser = tree_sitter.Parser(_ts_language)
+        _ts_thread_local.parser = parser
+    return parser
 
 
 class _LineIndex:
@@ -2294,6 +2306,7 @@ def audit_path(
     target: TargetArch | str | None = None,
     ignore_rules: Sequence[str] | set[str] | frozenset[str] | None = None,
     exclude: Sequence[str] | None = None,
+    max_workers: int | None = None,
 ) -> list[AuditFinding]:
     """Audit a single file or recursively scan a directory for CUDA/C++/build files."""
     target_path = Path(path)
@@ -2350,17 +2363,30 @@ def audit_path(
             ):
                 files_to_scan.append(candidate)
 
-    all_findings: list[AuditFinding] = []
-    for file_path in sorted(files_to_scan, key=lambda p: p.as_posix()):
+    sorted_files = sorted(files_to_scan, key=lambda p: p.as_posix())
+
+    def _audit_one(file_path: Path) -> list[AuditFinding]:
         text = file_path.read_text(encoding="utf-8", errors="replace")
-        all_findings.extend(
-            audit_source(
-                text,
-                filename=file_path.as_posix(),
-                target=effective_target,
-                ignore_rules=merged_ignores,
-            )
+        return audit_source(
+            text,
+            filename=file_path.as_posix(),
+            target=effective_target,
+            ignore_rules=merged_ignores,
         )
+
+    all_findings: list[AuditFinding] = []
+    workers = (
+        max_workers
+        if max_workers is not None
+        else min(8, max(1, os.cpu_count() or 1))
+    )
+    if len(sorted_files) >= 8 and workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            for file_findings in executor.map(_audit_one, sorted_files):
+                all_findings.extend(file_findings)
+    else:
+        for file_path in sorted_files:
+            all_findings.extend(_audit_one(file_path))
 
     return all_findings
 

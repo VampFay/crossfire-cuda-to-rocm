@@ -7,6 +7,7 @@ files by migration strategy, and produces a MigrationPlan.
 from __future__ import annotations
 
 import heapq
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -183,19 +184,29 @@ def inventory_repository(repo_path: Path) -> list[FileInventory]:
                      ".hpp", ".hh", ".hxx", ".h", ".py"}
     relevant_names = {"CMakeLists.txt", "Makefile", "GNUmakefile"}
 
+    _ignored_dirs = {"build", "vendor", "node_modules", "__pycache__"}
     repo_root = repo_path.resolve()
-    for path in repo_path.rglob("*"):
+    candidate_paths: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(repo_root, followlinks=False):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".")
+            and d not in _ignored_dirs
+            and not (Path(dirpath) / d).is_symlink()
+        )
+        for fname in sorted(filenames):
+            if fname.startswith("."):
+                continue
+            candidate_paths.append(Path(dirpath) / fname)
+
+    for path in candidate_paths:
         if path.is_symlink() or not path.is_file():
             continue
         try:
             if not path.resolve().is_relative_to(repo_root):
                 continue
         except OSError:
-            continue
-        # Skip hidden, build, and vendor directories (relative to repo root only)
-        parts = path.resolve().relative_to(repo_root).parts
-        if any(p.startswith(".") or p in {"build", "vendor", "node_modules", "__pycache__"}
-               for p in parts):
             continue
 
         if path.suffix.lower() in relevant_exts or path.name in relevant_names:
@@ -342,16 +353,22 @@ def resolve_dependency_dag(repo_path: Path) -> list[dict[str, Any]]:
     repo_root = repo_path.resolve()
     files: dict[str, Path] = {}
 
-    for path in sorted(repo_root.rglob("*")):
-        parts = path.relative_to(repo_root).parts
-        if any(
-            p.startswith(".") or p in {"build", "vendor", "node_modules", "__pycache__"}
-            for p in parts
-        ):
-            continue
-        if path.suffix.lower() in _DAG_EXTS and _is_safe_repo_file(path, repo_root):
-            rel = path.relative_to(repo_root).as_posix()
-            files[rel] = path
+    _ignored_dirs = {"build", "vendor", "node_modules", "__pycache__"}
+    for dirpath, dirnames, filenames in os.walk(repo_root, followlinks=False):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".")
+            and d not in _ignored_dirs
+            and not (Path(dirpath) / d).is_symlink()
+        )
+        for fname in sorted(filenames):
+            if fname.startswith("."):
+                continue
+            path = Path(dirpath) / fname
+            if path.suffix.lower() in _DAG_EXTS and _is_safe_repo_file(path, repo_root):
+                rel = path.relative_to(repo_root).as_posix()
+                files[rel] = path
 
     deps: dict[str, set[str]] = {rel: set() for rel in files}
     rdeps: dict[str, set[str]] = {rel: set() for rel in files}

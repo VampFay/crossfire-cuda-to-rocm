@@ -131,10 +131,15 @@ class TranslationMemory:
         logger.info(f"TranslationMemory initialized at {resolved_path}")
 
     def _get_conn(self) -> sqlite3.Connection:
-        """Get a thread-local connection."""
+        """Get a thread-local connection configured with WAL and busy timeout."""
         if not hasattr(self._local, "conn"):
-            self._local.conn = sqlite3.connect(self.db_path)
-            self._local.conn.row_factory = sqlite3.Row
+            conn = sqlite3.connect(self.db_path, timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            self._local.conn = conn
         return self._local.conn
 
     def _init_db(self):

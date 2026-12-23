@@ -25,7 +25,7 @@ from crossfire.agents.routing import ModelRouter
 from crossfire.agents.state import AgentState
 from crossfire.analyzers.cuda_analyzer import CudaAnalyzer
 from crossfire.config import settings
-from crossfire.rag.retriever import RAGRetriever
+from crossfire.rag.retriever import get_rag_retriever
 from crossfire.sandbox.compiler import SandboxClient
 from crossfire.schemas import (
     CompilerDiagnostic,
@@ -418,7 +418,7 @@ async def translate_node(
     # ---- LLM translation (first pass fallback or iteration >= 1 repair) ----
     rag_context = state.get("rag_context", "")
     if not rag_context:
-        retriever = RAGRetriever()
+        retriever = get_rag_retriever()
         try:
             chunks = retriever.retrieve(state["cuda_source"], top_k=settings.rag_top_k)
             rag_context = "\n\n---\n\n".join(chunks)
