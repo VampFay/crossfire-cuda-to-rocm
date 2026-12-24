@@ -416,6 +416,7 @@ async def translate_node(
             "compile_result": None,
             "run_result": None,
             "diff_result": None,
+            "static_advisories": [],
         }
         _record_progress(config, update)
         return update
@@ -465,6 +466,16 @@ async def translate_node(
         elif not diagnostics and not repair_feedback:
             feedback_sections.append("Previous translation attempt failed verification.")
 
+        static_advisories = state.get("static_advisories") or []
+        if static_advisories and not any("ADVISORY STATIC" in sec for sec in feedback_sections):
+            advisory_lines = [
+                f"- {d.get('file', 'translated.hip')}:{d.get('line', 0)}: {d.get('message', '')}"
+                for d in static_advisories[:8]
+            ]
+            feedback_sections.append(
+                "ADVISORY STATIC WAVE64/CDNA HINTS (heuristic, non-blocking — verify before applying):\n"
+                + "\n".join(advisory_lines)
+            )
         if prev_code:
             feedback_sections.append(
                 f"PREVIOUS FAILING HIP TRANSLATION:\n```cpp\n{prev_code}\n```"
@@ -546,6 +557,7 @@ async def translate_node(
         "compile_result": None,
         "run_result": None,
         "diff_result": None,
+        "static_advisories": [],
     }
     _record_progress(config, update)
     return update
@@ -555,10 +567,11 @@ def _run_post_translate_static_check(
     translated_code: str,
     filename: str = "translated.hip",
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Run fast in-memory Wave64/CDNA static audit before invoking hipcc.
+    """Run fast in-memory Wave64/CDNA static audit as non-blocking advisory context.
 
-    Returns `(formatted_error_text, diagnostics_list)` for `error`-severity
-    findings only, or `("", [])` when the translation is clean enough to compile.
+    Never blocks `hipcc` compilation. Returns `(formatted_advisory_text, advisories_list)`
+    for high-signal (`error`-level) static findings to pass as optional hints to
+    `debug_node` only if compilation or verification fails.
     """
     if not translated_code or not translated_code.strip():
         return "", []
@@ -567,29 +580,29 @@ def _run_post_translate_static_check(
 
         findings = audit_source(translated_code, filename=filename, target="cdna")
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
-        logger.debug(f"Pre-compile static check skipped due to error: {exc}")
+        logger.debug(f"Pre-compile advisory static check skipped due to error: {exc}")
         return "", []
 
-    blocking = [f for f in findings if f.severity == "error"]
-    if not blocking:
+    high_signal = [f for f in findings if f.severity == "error"]
+    if not high_signal:
         return "", []
 
     lines: list[str] = []
-    diagnostics: list[dict[str, Any]] = []
-    for finding in blocking[:8]:
+    advisories: list[dict[str, Any]] = []
+    for finding in high_signal[:8]:
         msg = f"[{finding.rule_id}] {finding.message} -> {finding.suggestion}"
-        lines.append(f"{filename}:{finding.line}:1: error: {msg}")
-        diagnostics.append(
+        lines.append(f"{filename}:{finding.line}:1: warning: {msg}")
+        advisories.append(
             {
                 "file": filename,
                 "line": finding.line,
                 "column": 1,
-                "severity": "error",
+                "severity": "warning",
                 "message": msg,
                 "code_snippet": _extract_code_snippet(translated_code, finding.line),
             }
         )
-    return "\n".join(lines), diagnostics
+    return "\n".join(lines), advisories
 
 
 # ============================================================
@@ -613,39 +626,16 @@ async def compile_node(
     translated_code = state.get("translated_code") or ""
     hip_filename = Path(state["filename"]).with_suffix(".hip").name
 
-    # Deterministic pre-compile static gate: catch Wave64/CDNA error hazards
-    # in ~3ms before paying for a hipcc compile round-trip.
-    static_err, static_diags = _run_post_translate_static_check(
+    # Non-blocking pre-compile static audit: collect heuristic Wave64/CDNA hints
+    # without ever blocking hipcc (passed to debug_node only if compile/verify fails).
+    _static_advisory_text, static_advisories = _run_post_translate_static_check(
         translated_code, filename=hip_filename
     )
-    if static_err:
+    if static_advisories:
         logger.info(
-            f"[{job_id}] Pre-compile static gate caught {len(static_diags)} "
-            "blocking Wave64/CDNA error(s) — skipping hipcc"
+            f"[{job_id}] Pre-compile static audit noted {len(static_advisories)} "
+            "advisory Wave64/CDNA hint(s) — proceeding to hipcc"
         )
-        compile_dict = {
-            "success": False,
-            "binary_path": None,
-            "errors": f"PRE-COMPILE STATIC CHECK FAILED:\n{static_err}",
-            "warnings": [],
-            "compile_time_ms": 0,
-            "diagnostics": static_diags,
-        }
-        record = _build_iteration_record(
-            state,
-            compile_success=False,
-            run_success=False,
-            diff_success=False,
-            error_feedback=compile_dict["errors"],
-        )
-        update: dict[str, Any] = {
-            "compile_result": compile_dict,
-            "compiler_diagnostics": static_diags,
-            "history": [*state.get("history", []), record],
-        }
-        update.update(_detect_oscillation(state, translated_code, compile_dict["errors"]))
-        _record_progress(config, update)
-        return update
 
     sandbox = SandboxClient()
     configurable = (config or {}).get("configurable") or {}
@@ -684,6 +674,7 @@ async def compile_node(
         "compile_result": compile_dict,
         "gpu_attestation": gpu_attestation,
         "compiler_diagnostics": diagnostics,
+        "static_advisories": static_advisories,
     }
 
     if not result.success:
@@ -940,6 +931,17 @@ async def debug_node(
         feedback_parts.append(
             f"OUTPUT MISMATCH: max_abs_error={max_err}, mse={mse}, "
             f"threshold={diff_result.get('threshold', 1e-5)}"
+        )
+
+    static_advisories = state.get("static_advisories") or []
+    if static_advisories and feedback_parts:
+        advisory_lines = [
+            f"- {d.get('file', 'translated.hip')}:{d.get('line', 0)}: {d.get('message', '')}"
+            for d in static_advisories[:8]
+        ]
+        feedback_parts.append(
+            "ADVISORY STATIC WAVE64/CDNA HINTS (heuristic, non-blocking — verify before applying):\n"
+            + "\n".join(advisory_lines)
         )
 
     raw_error_text = "\n\n".join(feedback_parts) if feedback_parts else ""

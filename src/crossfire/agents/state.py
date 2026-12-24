@@ -40,6 +40,7 @@ class AgentState(RequiredAgentState, total=False):
     model_used: ModelChoice
     error_feedback: str | None
     compiler_diagnostics: list[dict[str, Any]]
+    static_advisories: list[dict[str, Any]]
     attempt_hashes: list[str]
     escalated: bool
 
@@ -93,6 +94,7 @@ def initial_state(
         model_used=ModelChoice.LOCAL,
         error_feedback=None,
         compiler_diagnostics=[],
+        static_advisories=[],
         attempt_hashes=[],
         escalated=False,
         compile_result=None,

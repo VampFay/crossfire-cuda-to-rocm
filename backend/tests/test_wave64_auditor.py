@@ -747,7 +747,7 @@ class TestNewWave64AndDomainRules:
             "    int val = threadIdx.x;\n"
             "    uint32_t m = __ballot_sync(0xFFFFFFFF, p);\n"
             "    int bits = __popc(m);\n"
-            "    uint32_t lane_bit = (1u << (threadIdx.x & 31));\n"
+            "    uint32_t lane_bit = (1u << threadIdx.x);\n"
             "    for (int offset = 16; offset > 0; offset >>= 1) {\n"
             "        val += __shfl_down_sync(0xFFFFFFFF, val, offset);\n"
             "    }\n"
