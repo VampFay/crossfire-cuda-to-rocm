@@ -378,3 +378,62 @@ class WSMessage(BaseModel):
     job_id: str
     data: dict[str, Any]
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+# ============================================================
+# Wave64 Audit & JSON Schema Export Models
+# ============================================================
+
+class AuditFindingSchema(BaseModel):
+    """Pydantic schema matching ``crossfire audit --format json`` finding items."""
+    rule_id: str = Field(..., description="Rule identifier (e.g. CF-W64-001)")
+    severity: Literal["error", "warning", "info"] = Field(..., description="Finding severity")
+    file: str = Field(..., description="Source file path")
+    line: int = Field(..., ge=1, description="1-based line number")
+    column: int = Field(..., ge=1, description="1-based column number")
+    snippet: str = Field(..., description="Source line snippet")
+    message: str = Field(..., description="Human-readable diagnostic message")
+    suggestion: str = Field(..., description="Recommended remediation")
+
+
+class AuditSummarySchema(BaseModel):
+    """Aggregate finding counts in a ``crossfire audit --format json`` report."""
+    total: int = Field(..., ge=0)
+    errors: int = Field(..., ge=0)
+    warnings: int = Field(..., ge=0)
+    info: int = Field(..., ge=0)
+
+
+class AuditReportSchema(BaseModel):
+    """Top-level payload emitted by ``crossfire audit --format json``."""
+    findings: list[AuditFindingSchema] = Field(default_factory=list)
+    summary: AuditSummarySchema
+
+
+JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
+
+EXPORTABLE_SCHEMAS: dict[str, type[BaseModel]] = {
+    "audit-finding": AuditFindingSchema,
+    "audit-report": AuditReportSchema,
+    "migration-plan": MigrationPlan,
+    "translation-result": TranslationResult,
+}
+
+
+def export_json_schema(name: str | None = None) -> dict[str, Any]:
+    """Export JSON Schema (Draft 2020-12) for one or all public Crossfire models."""
+    if name is None or name == "all":
+        return {
+            "$schema": JSON_SCHEMA_DRAFT,
+            "title": "Crossfire Public JSON Schemas",
+            "schemas": {
+                key: model.model_json_schema()
+                for key, model in EXPORTABLE_SCHEMAS.items()
+            },
+        }
+    model = EXPORTABLE_SCHEMAS.get(name)
+    if model is None:
+        valid = ", ".join(sorted(EXPORTABLE_SCHEMAS))
+        raise ValueError(f"Unknown schema '{name}'. Choose from: all, {valid}")
+    schema = model.model_json_schema()
+    return {"$schema": JSON_SCHEMA_DRAFT, **schema}
