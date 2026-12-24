@@ -5,6 +5,16 @@ All notable changes to `crossfire-rocm` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-24
+
+### Fixed
+- **3-valued C preprocessor `#if` evaluator (`analyzers/wave64/masking.py`)**: Replaced regex guard heuristics with a recursive-descent 3-valued (`True`/`False`/`Unknown`) `#if` expression evaluator that treats undefined CUDA macros (`__CUDA_ARCH__`, `CUDART_VERSION`, `*_MMA_AVAILABLE`) as `0`, HIP macros as `1`, and fails open on unknown conditions so live HIP code inside compound/negated `#if` guards is never skipped.
+- **Bit-packing false-positive suppression & qualified advice (`analyzers/wave64/ast_checks.py`, `rules.py`)**: Stopped flagging valid 32-bit bitset/bit-packing idioms (`out[tid / 32] |= 1u << (tid % 32)`, `atomicOr`, etc.) in `CF-W64-001` and `CF-W64-006`, and qualified `warpSize` / `1ULL` remediation text to preserve literal `32` for 32-bit word packing.
+- **Usage-based `= 32` constants, signed ballot masks & `while` shuffle loops (`analyzers/wave64/ast_checks.py`)**: Flagged any `= 32` constant/macro used in warp/lane math or `__shfl*` bounds regardless of identifier name (while keeping tile sizes and bit-packing constants clean), caught signed `int`/`int32_t` storing `__ballot*`/`__activemask()` (`CF-W64-003`), and extended `CF-W64-004` to `< 32` / `<= 16` / `<= 31` `for`, `while`, and `do-while` shuffle loops.
+- **Advisory pre-compile static checks surfaced end-to-end (`agents/nodes.py`, `agents/graph.py`, `schemas.py`, `cli.py`)**: Made pre-compile Wave64 checks strictly non-blocking so `hipcc` always runs, tagged advisories `"unverified": true`, and surfaced `static_advisories` in `TranslationResult` (API/WebSocket) and `crossfire port` CLI output.
+- **CLI exit codes (`cli.py`)**: `crossfire port --no-sandbox` now exits `2` on missing remote provider credentials before RAG initialization, and `crossfire verify` exits `3` when the Docker ROCm sandbox is unavailable.
+- **Documentation & refreshed OSS sweep (`README.md`, `benchmarks/BENCHMARKS.md`, `benchmarks/oss_audit_results.json`)**: Refreshed 10-repo OSS benchmark sweep (`1,792` files, `522,021` LOC, `1,159` CDNA / `594` RDNA findings; 5-repo subtotal `1,080` findings in `20.10s`, with `llama.cpp` dropping from `130` to `61` findings) and labeled the `50/50` audit figure explicitly as in-sample post-fix precision.
+
 ## [1.0.0] - 2026-12-23
 
 ### Fixed

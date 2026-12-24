@@ -89,9 +89,9 @@ def test_live_hip_and_amd_guards_still_audited() -> None:
 
 
 def test_readme_benchmark_wording_is_qualified() -> None:
-    """README must label 1,153 as static findings and 50/50 as in-sample post-fix precision."""
+    """README must label refreshed OSS count as static findings and 50/50 as in-sample post-fix precision."""
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "1,153 static findings" in readme
+    assert "1,080 static findings" in readme
     assert "1,153 AMD CDNA / Wave64 hazards" not in readme
     assert "in-sample post-fix precision" in readme
 
