@@ -605,6 +605,26 @@ def _handle_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_schema(args: argparse.Namespace) -> int:
+    """Execute ``crossfire schema`` to export Pydantic JSON Schemas."""
+    from crossfire.schemas import export_json_schema
+
+    try:
+        payload = export_json_schema(args.model)
+    except ValueError as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 1
+
+    rendered = json.dumps(payload, indent=2) + "\n"
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+    else:
+        sys.stdout.write(rendered)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the top-level ArgumentParser for ``crossfire``."""
     parser = argparse.ArgumentParser(
@@ -743,6 +763,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bind port (default: 8000)",
     )
     serve_parser.set_defaults(handler=_handle_serve)
+
+    # schema
+    schema_parser = subparsers.add_parser(
+        "schema",
+        help="Export JSON Schema (Draft 2020-12) for Crossfire audit and migration models",
+    )
+    schema_parser.add_argument(
+        "model",
+        nargs="?",
+        default="all",
+        choices=("all", "audit-finding", "audit-report", "migration-plan", "translation-result"),
+        help="Schema to export (default: all)",
+    )
+    schema_parser.add_argument(
+        "--output",
+        metavar="FILE",
+        default=None,
+        help="Write schema JSON to FILE instead of stdout",
+    )
+    schema_parser.set_defaults(handler=_handle_schema)
 
     return parser
 
