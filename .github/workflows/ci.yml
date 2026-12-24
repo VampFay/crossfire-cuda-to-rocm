@@ -21,6 +21,8 @@ jobs:
           python-version: "3.11"
       - run: pip install ruff
       - run: ruff check .
+      - name: Check requirements.txt and Dockerfile sync
+        run: python scripts/check_deps_sync.py
 
   test:
     name: Test (Python ${{ matrix.python-version }})
