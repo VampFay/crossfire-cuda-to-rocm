@@ -168,6 +168,22 @@ _W64_004_LOOP_RE = re.compile(
 _W64_004_LT32_LOOP_RE = re.compile(
     r"\bfor\s*\([^;\n]*;\s*[^;\n]*?(?:<\s*32|<=\s*16|<=\s*31)[uU]?\b[^;\n]*;[^)\n]*\)"
 )
+_W64_004_WHILE_LT32_RE = re.compile(
+    r"\bwhile\s*\([^)\n]*?(?:<\s*32|<=\s*16|<=\s*31)[uU]?\b[^)\n]*\)"
+)
+_ANY_CONST_32_MACRO_RE = re.compile(
+    r"#\s*define\s+(?P<name>[A-Za-z_]\w*)\s+\(?\s*32[uU]?\s*\)?\s*(?://.*|/\*.*\*/)?$",
+    re.MULTILINE,
+)
+_ANY_CONST_32_DECL_RE = re.compile(
+    r"\b(?:(?:constexpr|const|static)\s+)+"
+    r"(?:(?:std::)?u?int32_t|int|unsigned(?:\s+int)?|size_t|auto)\s+"
+    r"(?P<name>[A-Za-z_]\w*)\s*=\s*32[uU]?\b"
+)
+_WARP_OR_LANE_IDENT_RE = re.compile(
+    r"\b(?:threadIdx(?:\.[xyz])?|tid\w*|lane\w*|warp\w*|wid\b|subwarp\w*)\b",
+    re.IGNORECASE,
+)
 _SHFL_CALL_RE = re.compile(r"\b__shfl(?:_(?:up|down|xor))?(?:_sync)?\s*\(")
 _UNROLLED_SHFL_16_RE = re.compile(
     r"\b__shfl_(?:down|xor)(?:_sync)?\s*\([^;\n]*,\s*16\s*(?:,|\))"
@@ -249,7 +265,10 @@ def _top_level_ops(expr: str) -> str:
     return "".join(out)
 
 
-def _is_bounded_32bit_shift_rhs(rhs: str) -> bool:
+def _is_bounded_32bit_shift_rhs(
+    rhs: str,
+    const32_names: frozenset[str] = frozenset(),
+) -> bool:
     """Return True if a shift RHS is statically bounded to [0, 31] via `% 32` or `& 31`."""
     inner = _strip_outer_parens(rhs)
     top = _top_level_ops(inner)
@@ -257,10 +276,14 @@ def _is_bounded_32bit_shift_rhs(rhs: str) -> bool:
     if _BOUNDED_AND31_END_RE.search(top) and not any(op in top for op in ("^", "|", "?", ":", ",")):
         return True
     # Operators with lower C precedence than `%`: + - << >> & ^ | ? : ,
-    return bool(
-        _BOUNDED_MOD32_END_RE.search(top)
-        and not any(op in top for op in ("+", "-", "<", ">", "&", "^", "|", "?", ":", ","))
-    )
+    if not any(op in top for op in ("+", "-", "<", ">", "&", "^", "|", "?", ":", ",")):
+        if _BOUNDED_MOD32_END_RE.search(top):
+            return True
+        if const32_names:
+            m_mod = re.search(r"%\s*([A-Za-z_]\w*)\s*$", top)
+            if m_mod and m_mod.group(1) in const32_names:
+                return True
+    return False
 
 
 def _is_bitpacking_32bit_line(line_txt: str) -> bool:
@@ -688,6 +711,36 @@ def _run_tree_sitter_audit(
                 else:
                     ballot_vars.discard(lhs)
 
+        if node.type in ("while_statement", "do_statement") and _contains_shfl(node):
+            cond_txt = ""
+            for child in node.children:
+                if child.type in ("condition_clause", "parenthesized_expression"):
+                    cond_txt = _text(child)
+                    break
+            if re.search(r"(?:<\s*32|<=\s*16|<=\s*31)[uU]?\b", cond_txt):
+                line, col = line_index.from_ts_point(node.start_point)
+                _add_finding(
+                    findings,
+                    seen,
+                    line_index,
+                    rule_id="CF-W64-004",
+                    severity="error",
+                    filename=filename,
+                    line=line,
+                    column=col,
+                    message=(
+                        "Warp-shuffle `while` loop hardcodes a Wave32 bound (`< 32` / `<= 16` / `<= 31`), "
+                        "missing lanes 32-63 on Wave64."
+                    ),
+                    suggestion=(
+                        "Use `warpSize` (e.g. `offset < warpSize` or `offset = warpSize / 2`) "
+                        "instead of a hardcoded 32-lane bound."
+                    ),
+                    suppressed_lines=suppressed_lines,
+                    ignore_rules=ignore_rules,
+                    cuda_only_lines=cuda_only_lines,
+                )
+
         if node.type == "for_statement" and _contains_shfl(node):
             loop_kind = _for_wave32_shfl_kind(node)
             if loop_kind is not None:
@@ -909,6 +962,99 @@ def _run_regex_audit(
                 cuda_only_lines=cuda_only_lines,
             )
 
+    # CF-W64-001 (usage-based): any `= 32` constant used in warp/lane math or __shfl* bounds
+    const32_defs: dict[str, tuple[int, int]] = {}
+    for pat in (_ANY_CONST_32_MACRO_RE, _ANY_CONST_32_DECL_RE):
+        for cm in pat.finditer(code_only):
+            cname = cm.group("name")
+            c_line, c_col = line_index.from_char_offset(cm.start())
+            if c_line in cuda_only_lines:
+                continue
+            if any(f.rule_id == "CF-W64-001" and f.line == c_line for f in findings):
+                continue
+            const32_defs.setdefault(cname, (c_line, c_col))
+
+    if const32_defs:
+        has_shfl_in_file = bool(_SHFL_CALL_RE.search(code_only))
+        for cname, (c_line, c_col) in const32_defs.items():
+            esc = re.escape(cname)
+            lane_math_re = re.compile(
+                rf"(?:%|/|&)\s*(?:\(\s*)?\b{esc}\b(?:\s*-\s*1)?\b"
+            )
+            warp_mul_re = re.compile(
+                rf"(?:\b(?:warp\w*|wid|lane\w*)\s*\*\s*\b{esc}\b"
+                rf"|\b{esc}\b\s*\*\s*(?:warp\w*|wid|lane\w*)\b)"
+            )
+            shfl_use_re = re.compile(rf"\b__shfl\w*\s*\([^;\n]*\b{esc}\b")
+            shfl_loop_re = re.compile(
+                rf"\b(?:for|while)\s*\([^)\n]*\b{esc}\b[^)\n]*\)"
+            )
+            bitpack_const_re = re.compile(
+                rf"\[[^\]]*/\s*{esc}\b[^\]]*\]\s*(?:\|=|&=|\^=)"
+                rf"|\batomic(?:Or|And|Xor)\s*\([^;\n]*/\s*{esc}\b"
+                rf"|\b1[uU]?\s*<<\s*\(?[^;\n)]*%\s*{esc}\b"
+            )
+            used_as_warp = False
+            for idx_ln, raw_ln in enumerate(code_lines, start=1):
+                if idx_ln in cuda_only_lines or idx_ln == c_line:
+                    continue
+                if cname not in raw_ln:
+                    continue
+                if _WARP_SIZE_GUARD_RE.search(raw_ln) or _is_bitpacking_32bit_line(raw_ln):
+                    continue
+                if bitpack_const_re.search(raw_ln):
+                    continue
+                if (
+                    (_WARP_OR_LANE_IDENT_RE.search(raw_ln) and lane_math_re.search(raw_ln))
+                    or warp_mul_re.search(raw_ln)
+                    or shfl_use_re.search(raw_ln)
+                ):
+                    used_as_warp = True
+                    break
+            if not used_as_warp and has_shfl_in_file:
+                for lm in shfl_loop_re.finditer(code_only):
+                    l_line, _ = line_index.from_char_offset(lm.start())
+                    if l_line in cuda_only_lines:
+                        continue
+                    tail = code_only[lm.end() :]
+                    body_snippet = tail[:300]
+                    brace_idx = tail.find("{")
+                    semi_idx = tail.find(";")
+                    if brace_idx != -1 and (semi_idx == -1 or brace_idx < semi_idx):
+                        depth = 0
+                        for idx, ch in enumerate(tail[brace_idx:], start=brace_idx):
+                            if ch == "{":
+                                depth += 1
+                            elif ch == "}":
+                                depth -= 1
+                                if depth == 0:
+                                    body_snippet = tail[brace_idx : idx + 1]
+                                    break
+                    elif semi_idx != -1:
+                        body_snippet = tail[: semi_idx + 1]
+                    if _SHFL_CALL_RE.search(body_snippet):
+                        used_as_warp = True
+                        break
+            if used_as_warp:
+                _add_finding(
+                    findings,
+                    seen,
+                    line_index,
+                    rule_id="CF-W64-001",
+                    severity="error",
+                    filename=filename,
+                    line=c_line,
+                    column=c_col,
+                    message=(
+                        f"Constant `{cname} = 32` is used in warp/lane math or shuffle bounds "
+                        "(breaks on AMD CDNA Wave64 where `warpSize` is 64)."
+                    ),
+                    suggestion="Use runtime `warpSize` instead of a compile-time constant `32` for warp/lane math.",
+                    suppressed_lines=suppressed_lines,
+                    ignore_rules=ignore_rules,
+                    cuda_only_lines=cuda_only_lines,
+                )
+
     # CF-W64-002: 32-bit mask (0xffffffff, ~0u, UINT_MAX) in warp sync primitives
     for m in _W64_002_CALL_RE.finditer(code_only):
         line, col = line_index.from_char_offset(m.start("mask"))
@@ -1076,6 +1222,49 @@ def _run_regex_audit(
                 cuda_only_lines=cuda_only_lines,
             )
 
+    for m in _W64_004_WHILE_LT32_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-W64-004" and f.line == line for f in findings):
+            continue
+        tail = code_only[m.end() :]
+        body_snippet = tail[:300]
+        brace_idx = tail.find("{")
+        semi_idx = tail.find(";")
+        if brace_idx != -1 and (semi_idx == -1 or brace_idx < semi_idx):
+            depth = 0
+            for idx, ch in enumerate(tail[brace_idx:], start=brace_idx):
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        body_snippet = tail[brace_idx : idx + 1]
+                        break
+        elif semi_idx != -1:
+            body_snippet = tail[: semi_idx + 1]
+        if _SHFL_CALL_RE.search(body_snippet):
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-W64-004",
+                severity="error",
+                filename=filename,
+                line=line,
+                column=col,
+                message=(
+                    "Warp-shuffle `while` loop hardcodes a Wave32 bound (`< 32` / `<= 16` / `<= 31`), "
+                    "missing lanes 32-63 on Wave64."
+                ),
+                suggestion=(
+                    "Use `warpSize` (e.g. `offset < warpSize` or `offset = warpSize / 2`) "
+                    "instead of a hardcoded 32-lane bound."
+                ),
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
     unrolled_16 = _UNROLLED_SHFL_16_RE.search(code_only)
     if unrolled_16 is not None and not _UNROLLED_SHFL_32_RE.search(code_only):
         line, col = line_index.from_char_offset(unrolled_16.start())
@@ -1150,7 +1339,7 @@ def _run_regex_audit(
         rhs = m.group("rhs")
         if not _LANE_SHIFT_RHS_RE.search(rhs):
             continue
-        if _is_bounded_32bit_shift_rhs(rhs):
+        if _is_bounded_32bit_shift_rhs(rhs, frozenset(const32_defs.keys())):
             continue
         prefix = code_only[max(0, m.start("lit") - 48) : m.start("lit")]
         if _WIDE_SHIFT_CAST_RE.search(prefix):

@@ -183,22 +183,6 @@ def _extract_suppressed_lines(source: str) -> dict[int, set[str] | None]:
 
 
 _PP_DIRECTIVE_RE = re.compile(r"^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)$")
-_HIP_GUARD_NAMES = (
-    r"__HIP_PLATFORM_AMD__|__HIP_PLATFORM_HCC__|__HIP__|__HIPCC__|"
-    r"GGML_USE_HIP|USE_ROCM|USE_AMD_ROCM|HAVE_HIP|WITH_HIP|"
-    r"BNB_HIP|BUILD_HIP|C10_HIP|TORCH_USE_HIP|ENABLE_HIP"
-)
-_HIP_POS_MACRO_RE = re.compile(rf"\b(?:{_HIP_GUARD_NAMES})\b")
-_HIP_NEG_EXPR_RE = re.compile(
-    rf"!\s*(?:defined\s*\(\s*(?:{_HIP_GUARD_NAMES})\s*\)|(?:{_HIP_GUARD_NAMES})\b)"
-)
-_CDNA_GUARD_NAMES = r"__GFX9__|__gfx9\w*__|IS_CDNA\w*"
-_CDNA_POS_MACRO_RE = re.compile(rf"\b(?:{_CDNA_GUARD_NAMES})\b")
-_CDNA_NEG_EXPR_RE = re.compile(
-    rf"!\s*(?:defined\s*\(\s*(?:{_CDNA_GUARD_NAMES})\s*\)|(?:{_CDNA_GUARD_NAMES})\b)"
-)
-_WAVE32_ONLY_EXPR_RE = re.compile(r"\b__AMDGCN_WAVEFRONT_SIZE(?:__)?\s*==\s*32[uU]?\b")
-_WAVE64_ONLY_EXPR_RE = re.compile(r"\b__AMDGCN_WAVEFRONT_SIZE(?:__)?\s*==\s*64[uU]?\b")
 _PRE_ROCM7_EXPR_RE = re.compile(
     r"\bROCM_VERSION_MAJOR\s*(?:<\s*7\b|<=\s*6\b|==\s*[1-6]\b)"
     r"|\bROCM_VERSION\s*<\s*70000\b"
@@ -209,107 +193,424 @@ _ROCM7_PLUS_EXPR_RE = re.compile(
     r"\bROCM_VERSION_MAJOR\s*>=\s*7\b|\bROCM_VERSION\s*>=\s*70000\b"
     r"|\bHIP_VERSION_MAJOR\s*>=\s*7\b|\bHIP_VERSION\s*>=\s*70000000\b"
 )
-_CUDA_GUARD_NAMES = (
-    r"__CUDA_ARCH__|__CUDACC__|__CUDACC_VER_MAJOR__|__NVCC__|"
-    r"CUDART_VERSION|CUDA_VERSION|GGML_CUDA_ARCH|"
-    r"CP_ASYNC_AVAILABLE|TMA_AVAILABLE|CUDA_TENSOR_CORE_AVAILABLE|"
-    r"(?!AMD_|HIP_|ROCM_|CDNA_|RDNA_)[A-Za-z0-9_]*_MMA_AVAILABLE"
-)
-_CUDA_ONLY_MACRO_RE = re.compile(rf"\b(?:{_CUDA_GUARD_NAMES})\b")
-_CUDA_NEG_EXPR_RE = re.compile(
-    rf"!\s*(?:defined\s*\(\s*(?:{_CUDA_GUARD_NAMES})\s*\)|(?:{_CUDA_GUARD_NAMES})\b)"
-)
-_CUDA_POS_DEFINED_RE = re.compile(
-    rf"(?<![!\w])defined\s*\(\s*(?:{_CUDA_GUARD_NAMES})\s*\)"
-)
-_CUDA_LT_EXPR_RE = re.compile(
-    r"\b(?:__CUDA_ARCH__|CUDART_VERSION|CUDA_VERSION|GGML_CUDA_ARCH)\s*(?:<|<=)\s*(?:[1-9]\d*|[A-Za-z_]\w*)"
-)
-_CUDA_GE_EXPR_RE = re.compile(
-    r"\b(?:__CUDA_ARCH__|CUDART_VERSION|CUDA_VERSION|GGML_CUDA_ARCH)\s*(?:>=|>|==)\s*(?:[1-9]\d*|[A-Za-z_]\w*)"
-)
 _HIP_ALIAS_DEFINE_RE = re.compile(
     r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(?:hip|roc|miopen|rccl)\w*\b",
     re.MULTILINE | re.IGNORECASE,
 )
+_SIMPLE_INT_DEFINE_RE = re.compile(
+    r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+((?:0[xX][0-9A-Fa-f]+|\d+))[uUlL]*\s*(?://.*|/\*.*\*/)?$"
+)
+
+_HIP_DEFINED_MACROS: frozenset[str] = frozenset({
+    "__HIP_PLATFORM_AMD__",
+    "__HIP_PLATFORM_HCC__",
+    "__HIP__",
+    "__HIPCC__",
+    "GGML_USE_HIP",
+    "USE_ROCM",
+    "USE_AMD_ROCM",
+    "HAVE_HIP",
+    "WITH_HIP",
+    "BNB_HIP",
+    "BUILD_HIP",
+    "C10_HIP",
+    "TORCH_USE_HIP",
+    "ENABLE_HIP",
+})
+_CUDA_UNDEFINED_MACROS: frozenset[str] = frozenset({
+    "__CUDA_ARCH__",
+    "__CUDACC__",
+    "__CUDACC_VER_MAJOR__",
+    "__NVCC__",
+    "CUDART_VERSION",
+    "CUDA_VERSION",
+    "GGML_CUDA_ARCH",
+    "CP_ASYNC_AVAILABLE",
+    "TMA_AVAILABLE",
+    "CUDA_TENSOR_CORE_AVAILABLE",
+})
+_CDNA_MACRO_RE = re.compile(r"^(?:__GFX9__|__gfx9\w*__|IS_CDNA\w*)$")
+_RDNA_MACRO_RE = re.compile(r"^(?:__GFX1[0-2]__|__gfx1[0-2]\w*__|IS_RDNA\w*)$")
+_CUDA_MMA_MACRO_RE = re.compile(r"^(?!AMD_|HIP_|ROCM_|CDNA_|RDNA_)[A-Za-z0-9_]*_MMA_AVAILABLE$")
+_CUDA_CC_CONST_RE = re.compile(r"^(?:GGML_)?CUDA_CC_([A-Z0-9_]+)$")
+_CUDA_CC_VALUES: dict[str, int] = {
+    "KEPLER": 300,
+    "MAXWELL": 500,
+    "PASCAL": 600,
+    "DP4A": 610,
+    "VOLTA": 700,
+    "TURING": 750,
+    "AMPERE": 800,
+    "ADA_LOVELACE": 890,
+    "ADA": 890,
+    "HOPPER": 900,
+    "BLACKWELL": 1000,
+}
+
+_PP_TOKEN_RE = re.compile(
+    r"\s*(?:(\|\||&&|==|!=|<=|>=|<<|>>)"
+    r"|(0[xX][0-9A-Fa-f]+[uUlL]*|\d+[uUlL]*)"
+    r"|([A-Za-z_]\w*)"
+    r"|([!~()+\-*/%<>&^|?:]))"
+)
+
+
+def _eval_macro_defined(name: str, target: TargetArch) -> int | None:
+    """Return 1 (defined), 0 (undefined), or None (unknown) for ``defined(name)`` on HIP."""
+    if name in _HIP_DEFINED_MACROS or name in ("__AMDGCN_WAVEFRONT_SIZE", "__AMDGCN_WAVEFRONT_SIZE__"):
+        return 1
+    if name in _CUDA_UNDEFINED_MACROS or _CUDA_MMA_MACRO_RE.match(name):
+        return 0
+    if _CDNA_MACRO_RE.match(name):
+        return 1 if target in ("cdna", "all") else 0
+    if _RDNA_MACRO_RE.match(name):
+        return 0 if target in ("cdna", "all") else 1
+    return None
+
+
+def _eval_macro_value(
+    name: str,
+    target: TargetArch,
+    file_defines: dict[str, int] | None = None,
+) -> int | None:
+    """Return integer value of a preprocessor macro on HIP, or None if unknown."""
+    if name in ("__AMDGCN_WAVEFRONT_SIZE", "__AMDGCN_WAVEFRONT_SIZE__"):
+        return 64 if target in ("cdna", "all") else 32
+    defined = _eval_macro_defined(name, target)
+    if defined is not None:
+        return defined
+    if file_defines and name in file_defines:
+        return file_defines[name]
+    cc_match = _CUDA_CC_CONST_RE.match(name)
+    if cc_match:
+        return _CUDA_CC_VALUES.get(cc_match.group(1), 500)
+    return None
+
+
+def _to_tribool(val: int | None) -> bool | None:
+    return None if val is None else (val != 0)
+
+
+class _PPExprParser:
+    """Three-valued (True / False / Unknown) recursive-descent C preprocessor `#if` evaluator.
+
+    Follows C preprocessor semantics on HIP: known HIP/AMD macros are defined,
+    known CUDA-only macros evaluate to 0, and unknown project macros evaluate to
+    ``None`` (unknown) with Kleene three-valued logic so callers fail open.
+    """
+
+    def __init__(
+        self,
+        tokens: list[tuple[str, str]],
+        *,
+        target: TargetArch,
+        file_defines: dict[str, int] | None = None,
+    ) -> None:
+        self.tokens = tokens
+        self.pos = 0
+        self.target = target
+        self.file_defines = file_defines
+
+    def _peek(self) -> tuple[str, str] | None:
+        if self.pos < len(self.tokens):
+            return self.tokens[self.pos]
+        return None
+
+    def _consume(self) -> tuple[str, str]:
+        tok = self.tokens[self.pos]
+        self.pos += 1
+        return tok
+
+    def _match_op(self, *ops: str) -> str | None:
+        tok = self._peek()
+        if tok is not None and tok[0] == "OP" and tok[1] in ops:
+            self.pos += 1
+            return tok[1]
+        return None
+
+    def parse(self) -> int | None:
+        val = self._parse_ternary()
+        if self.pos != len(self.tokens):
+            return None
+        return val
+
+    def _parse_ternary(self) -> int | None:
+        cond = self._parse_or()
+        if self._match_op("?"):
+            t_val = self._parse_ternary()
+            if not self._match_op(":"):
+                return None
+            f_val = self._parse_ternary()
+            cb = _to_tribool(cond)
+            if cb is True:
+                return t_val
+            if cb is False:
+                return f_val
+            return t_val if (t_val is not None and t_val == f_val) else None
+        return cond
+
+    def _parse_or(self) -> int | None:
+        left = self._parse_and()
+        while self._match_op("||"):
+            right = self._parse_and()
+            lb, rb = _to_tribool(left), _to_tribool(right)
+            if lb is True or rb is True:
+                left = 1
+            elif lb is False and rb is False:
+                left = 0
+            else:
+                left = None
+        return left
+
+    def _parse_and(self) -> int | None:
+        left = self._parse_bitor()
+        while self._match_op("&&"):
+            right = self._parse_bitor()
+            lb, rb = _to_tribool(left), _to_tribool(right)
+            if lb is False or rb is False:
+                left = 0
+            elif lb is True and rb is True:
+                left = 1
+            else:
+                left = None
+        return left
+
+    def _parse_bitor(self) -> int | None:
+        left = self._parse_bitxor()
+        while self._match_op("|"):
+            right = self._parse_bitxor()
+            left = (left | right) if (left is not None and right is not None) else None
+        return left
+
+    def _parse_bitxor(self) -> int | None:
+        left = self._parse_bitand()
+        while self._match_op("^"):
+            right = self._parse_bitand()
+            left = (left ^ right) if (left is not None and right is not None) else None
+        return left
+
+    def _parse_bitand(self) -> int | None:
+        left = self._parse_eq()
+        while self._match_op("&"):
+            right = self._parse_eq()
+            left = (left & right) if (left is not None and right is not None) else None
+        return left
+
+    def _parse_eq(self) -> int | None:
+        left = self._parse_rel()
+        while True:
+            op = self._match_op("==", "!=")
+            if not op:
+                break
+            right = self._parse_rel()
+            if left is None or right is None:
+                left = None
+            elif op == "==":
+                left = 1 if left == right else 0
+            else:
+                left = 1 if left != right else 0
+        return left
+
+    def _parse_rel(self) -> int | None:
+        left = self._parse_shift()
+        while True:
+            op = self._match_op("<", "<=", ">", ">=")
+            if not op:
+                break
+            right = self._parse_shift()
+            if left is None or right is None:
+                left = None
+            elif op == "<":
+                left = 1 if left < right else 0
+            elif op == "<=":
+                left = 1 if left <= right else 0
+            elif op == ">":
+                left = 1 if left > right else 0
+            else:
+                left = 1 if left >= right else 0
+        return left
+
+    def _parse_shift(self) -> int | None:
+        left = self._parse_add()
+        while True:
+            op = self._match_op("<<", ">>")
+            if not op:
+                break
+            right = self._parse_add()
+            if left is None or right is None or right < 0 or right > 63:
+                left = None
+            elif op == "<<":
+                left = left << right
+            else:
+                left = left >> right
+        return left
+
+    def _parse_add(self) -> int | None:
+        left = self._parse_mul()
+        while True:
+            op = self._match_op("+", "-")
+            if not op:
+                break
+            right = self._parse_mul()
+            if left is None or right is None:
+                left = None
+            elif op == "+":
+                left = left + right
+            else:
+                left = left - right
+        return left
+
+    def _parse_mul(self) -> int | None:
+        left = self._parse_unary()
+        while True:
+            op = self._match_op("*", "/", "%")
+            if not op:
+                break
+            right = self._parse_unary()
+            if left is None or right is None:
+                left = None
+            elif op == "*":
+                left = left * right
+            elif right == 0:
+                left = None
+            elif op == "/":
+                left = int(left / right)
+            else:
+                left = left % right
+        return left
+
+    def _parse_unary(self) -> int | None:
+        op = self._match_op("!", "~", "+", "-")
+        if op:
+            operand = self._parse_unary()
+            if operand is None:
+                return None
+            if op == "!":
+                return 0 if operand != 0 else 1
+            if op == "~":
+                return ~operand
+            if op == "-":
+                return -operand
+            return +operand
+        return self._parse_primary()
+
+    def _parse_primary(self) -> int | None:
+        tok = self._peek()
+        if tok is None:
+            return None
+        kind, text = tok
+        if kind == "OP" and text == "(":
+            self._consume()
+            val = self._parse_ternary()
+            if not self._match_op(")"):
+                return None
+            return val
+        if kind == "NUM":
+            self._consume()
+            cleaned = text.rstrip("uUlL")
+            try:
+                return int(cleaned, 0)
+            except ValueError:
+                return None
+        if kind == "IDENT":
+            self._consume()
+            if text == "defined":
+                if self._match_op("("):
+                    ident = self._peek()
+                    if ident is None or ident[0] != "IDENT":
+                        return None
+                    name = self._consume()[1]
+                    if not self._match_op(")"):
+                        return None
+                    return _eval_macro_defined(name, self.target)
+                ident = self._peek()
+                if ident is None or ident[0] != "IDENT":
+                    return None
+                name = self._consume()[1]
+                return _eval_macro_defined(name, self.target)
+            # Function-like macro invocation (e.g. HAS_FEATURE(x)): skip args -> Unknown
+            if self._match_op("("):
+                depth = 1
+                while depth > 0 and self._peek() is not None:
+                    t = self._consume()
+                    if t[0] == "OP" and t[1] == "(":
+                        depth += 1
+                    elif t[0] == "OP" and t[1] == ")":
+                        depth -= 1
+                return None
+            return _eval_macro_value(text, self.target, self.file_defines)
+        return None
+
+
+def _eval_pp_expr(
+    expr: str,
+    *,
+    target: TargetArch = "all",
+    file_defines: dict[str, int] | None = None,
+) -> bool | None:
+    """Evaluate a C preprocessor `#if` / `#elif` expression under HIP semantics.
+
+    Returns ``True`` (definitely active on HIP), ``False`` (definitely inactive
+    on HIP), or ``None`` (unknown — callers should keep the branch live).
+    """
+    clean = _mask_cpp_comments_only(expr).strip()
+    if not clean:
+        return None
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    n = len(clean)
+    while pos < n:
+        if clean[pos].isspace():
+            pos += 1
+            continue
+        m = _PP_TOKEN_RE.match(clean, pos)
+        if m is None:
+            return None
+        if m.group(1):
+            tokens.append(("OP", m.group(1)))
+        elif m.group(2):
+            tokens.append(("NUM", m.group(2)))
+        elif m.group(3):
+            tokens.append(("IDENT", m.group(3)))
+        elif m.group(4):
+            tokens.append(("OP", m.group(4)))
+        pos = m.end()
+    if not tokens:
+        return None
+    val = _PPExprParser(tokens, target=target, file_defines=file_defines).parse()
+    return _to_tribool(val)
 
 
 def _classify_pp_condition(directive: str, rest: str) -> str:
-    """Classify preprocessor condition as hip_pos, hip_neg, cuda_only, cdna_pos, cdna_neg, or other."""
-    clean = _mask_cpp_comments_only(rest).strip()
+    """Backward-compatible wrapper classifying a `#if`/`#ifdef`/`#ifndef` via 3-valued eval."""
     if directive == "ifdef":
-        if _HIP_POS_MACRO_RE.search(clean):
-            return "hip_pos"
-        if _CDNA_POS_MACRO_RE.search(clean):
-            return "cdna_pos"
-        if _CUDA_ONLY_MACRO_RE.search(clean):
-            return "cuda_only"
-        return "other"
-    if directive == "ifndef":
-        if _HIP_POS_MACRO_RE.search(clean):
-            return "hip_neg"
-        if _CDNA_POS_MACRO_RE.search(clean):
-            return "cdna_neg"
-        if _CUDA_ONLY_MACRO_RE.search(clean):
-            return "hip_pos"
-        return "other"
-
-    # `#if` or `#elif`
-    has_or = "||" in clean
-    has_and = "&&" in clean
-    has_hip_neg = bool(_HIP_NEG_EXPR_RE.search(clean))
-    has_hip_pos = bool(_HIP_POS_MACRO_RE.search(clean)) and not (has_hip_neg and not has_or)
-    has_cuda = bool(_CUDA_ONLY_MACRO_RE.search(clean))
-    has_cuda_neg = bool(_CUDA_NEG_EXPR_RE.search(clean))
-    has_cuda_pos_def = bool(_CUDA_POS_DEFINED_RE.search(clean))
-    has_cuda_lt = bool(_CUDA_LT_EXPR_RE.search(clean))
-    has_cuda_ge = bool(_CUDA_GE_EXPR_RE.search(clean))
-
-    # Purely negated HIP guard (e.g. `#if !defined(GGML_USE_HIP) && ...`)
-    if has_hip_neg and not has_or:
-        return "hip_neg"
-    # `#if !defined(__CUDA_ARCH__)` or `#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ < 700`
-    if has_cuda_neg and not has_cuda_ge and not has_cuda_pos_def:
+        ident_m = re.match(r"\s*([A-Za-z_]\w*)", _mask_cpp_comments_only(rest))
+        val = _to_tribool(_eval_macro_defined(ident_m.group(1), "cdna")) if ident_m else None
+    elif directive == "ifndef":
+        ident_m = re.match(r"\s*([A-Za-z_]\w*)", _mask_cpp_comments_only(rest))
+        d = _to_tribool(_eval_macro_defined(ident_m.group(1), "cdna")) if ident_m else None
+        val = None if d is None else (not d)
+    else:
+        val = _eval_pp_expr(rest, target="cdna")
+    if val is True:
         return "hip_pos"
-    # `#if __CUDA_ARCH__ < 700` (without `defined(__CUDA_ARCH__) &&`): evaluates 0 < 700 -> true on HIP
-    if has_cuda_lt and not has_cuda_pos_def and not has_cuda_ge:
-        return "hip_pos"
-    if _CDNA_NEG_EXPR_RE.search(clean) and not _HIP_POS_MACRO_RE.search(clean):
-        return "cdna_neg"
-    if _WAVE32_ONLY_EXPR_RE.search(clean):
-        return "cdna_neg"
-    if _WAVE64_ONLY_EXPR_RE.search(clean):
-        return "cdna_pos"
-    if has_hip_pos and has_cuda:
-        # `defined(GGML_USE_HIP) || __CUDA_ARCH__ >= 700` is true on HIP
-        if has_or and not has_and:
-            return "hip_pos"
-        # `defined(__HIP_PLATFORM_AMD__) && __CUDA_ARCH__ >= 700` is false on HIP
-        if has_and and not has_or:
-            return "cuda_only"
-        return "other"
-    if has_hip_pos and not has_cuda:
-        return "hip_pos"
-    if _CDNA_POS_MACRO_RE.search(clean) and not has_cuda:
-        return "cdna_pos"
-    if has_cuda and not has_hip_pos:
+    if val is False:
         return "cuda_only"
     return "other"
 
 
 def _find_cuda_only_lines(source: str, *, target: TargetArch = "all") -> set[int]:
-    """Identify 1-indexed lines inside NVIDIA-only or non-target preprocessor branches.
+    """Identify 1-indexed lines inside preprocessor branches inactive on HIP/target.
 
-    Tracks nested ``#ifdef __HIP_PLATFORM_AMD__``, project HIP guards
-    (``USE_ROCM``, ``USE_AMD_ROCM``, ``BNB_HIP``, ``BUILD_HIP``, ``C10_HIP``),
-    CDNA guards (``__GFX9__`` under ``--target cdna``), ``__CUDA_ARCH__``,
-    ``#else``, and ``#endif`` blocks.
+    Evaluates ``#if`` / ``#elif`` / ``#ifdef`` / ``#ifndef`` / ``#else`` / ``#endif``
+    using three-valued logic (True / False / Unknown). Only branches that evaluate
+    to ``False`` are masked; ``True`` and ``Unknown`` branches remain live (fail-open).
     """
     lines = source.split("\n")
     cuda_only: set[int] = set()
-    # Stack entries: [kind, current_branch_is_cuda_only_or_excluded]
-    stack: list[list[object]] = []
-    skip_non_cdna = target in ("cdna", "all")
+    # Stack entries: [any_branch_definitely_true, current_branch_is_masked]
+    stack: list[list[bool]] = []
+    file_defines: dict[str, int] = {}
 
     i = 0
     n = len(lines)
@@ -323,48 +624,53 @@ def _find_cuda_only_lines(source: str, *, target: TargetArch = "all") -> set[int
             end_i += 1
             combined = combined[:-1] + " " + lines[end_i].rstrip()
 
-        # Check active frames for lines spanning this directive
-        if any(bool(frame[1]) for frame in stack):
+        in_masked = any(frame[1] for frame in stack)
+        if in_masked:
             for ln in range(start_lineno, end_i + 2):
                 cuda_only.add(ln)
+
+        if not in_masked:
+            def_m = _SIMPLE_INT_DEFINE_RE.match(combined)
+            if def_m:
+                d_name, d_val = def_m.group(1), def_m.group(2)
+                if _eval_macro_defined(d_name, target) is None:
+                    try:
+                        file_defines[d_name] = int(d_val, 0)
+                    except ValueError:
+                        pass
 
         match = _PP_DIRECTIVE_RE.match(combined)
         if match:
             directive = match.group(1)
             rest = match.group(2)
-            if directive in ("ifdef", "ifndef", "if"):
-                kind = _classify_pp_condition(directive, rest)
-                is_cuda = kind in ("hip_neg", "cuda_only") or (
-                    kind == "cdna_neg" and skip_non_cdna
-                )
-                stack.append([kind, is_cuda])
-            elif directive == "elif":
-                if stack:
-                    prev_kind = str(stack[-1][0])
-                    kind = _classify_pp_condition("if", rest)
-                    if kind == "hip_pos":
-                        stack[-1] = ["hip_pos", False]
-                    elif kind in ("hip_neg", "cuda_only"):
-                        stack[-1][1] = True
-                    elif kind == "cdna_pos":
-                        stack[-1] = ["cdna_pos", False]
-                    elif kind == "cdna_neg" and skip_non_cdna:
-                        stack[-1] = ["cdna_neg", True]
-                    elif prev_kind == "hip_pos" or (prev_kind == "cdna_pos" and skip_non_cdna):
+            if directive == "ifdef":
+                ident_m = re.match(r"\s*([A-Za-z_]\w*)", _mask_cpp_comments_only(rest))
+                val = _to_tribool(_eval_macro_defined(ident_m.group(1), target)) if ident_m else None
+                stack.append([val is True, val is False])
+            elif directive == "ifndef":
+                ident_m = re.match(r"\s*([A-Za-z_]\w*)", _mask_cpp_comments_only(rest))
+                d = _to_tribool(_eval_macro_defined(ident_m.group(1), target)) if ident_m else None
+                val = None if d is None else (not d)
+                stack.append([val is True, val is False])
+            elif directive == "if":
+                val = _eval_pp_expr(rest, target=target, file_defines=file_defines)
+                stack.append([val is True, val is False])
+            elif directive == "elif" and stack:
+                if stack[-1][0]:
+                    # A prior branch was definitely true -> this elif is dead
+                    stack[-1][1] = True
+                else:
+                    val = _eval_pp_expr(rest, target=target, file_defines=file_defines)
+                    if val is True:
+                        stack[-1][0] = True
+                        stack[-1][1] = False
+                    elif val is False:
                         stack[-1][1] = True
                     else:
                         stack[-1][1] = False
-            elif directive == "else":
-                if stack:
-                    kind = str(stack[-1][0])
-                    if kind == "hip_pos":
-                        stack[-1][1] = True
-                    elif kind in ("hip_neg", "cuda_only"):
-                        stack[-1][1] = False
-                    elif kind == "cdna_pos" and skip_non_cdna:
-                        stack[-1][1] = True
-                    elif kind == "cdna_neg" and skip_non_cdna:
-                        stack[-1][1] = False
+            elif directive == "else" and stack:
+                # Masked iff a prior branch was definitely true; fail-open otherwise
+                stack[-1][1] = stack[-1][0]
             elif directive == "endif" and stack:
                 stack.pop()
 
