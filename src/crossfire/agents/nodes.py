@@ -597,7 +597,9 @@ def _run_post_translate_static_check(
                 "file": filename,
                 "line": finding.line,
                 "column": 1,
+                "rule_id": finding.rule_id,
                 "severity": "warning",
+                "unverified": True,
                 "message": msg,
                 "code_snippet": _extract_code_snippet(translated_code, finding.line),
             }

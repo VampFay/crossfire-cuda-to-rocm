@@ -328,6 +328,7 @@ class TranslationResult(BaseModel):
     cache_hit: bool = False
     stub_mode: bool = False  # True if any part used stub fallback
     budget: JobBudget | None = None
+    static_advisories: list[dict[str, Any]] = Field(default_factory=list)
     error: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None

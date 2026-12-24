@@ -167,6 +167,20 @@ def _validate_explicit_client_credentials(client: Any, provider: str) -> None:
             )
 
 
+def _collect_unverified_static_advisories(
+    hip_code: str,
+    filename: str,
+) -> list[dict[str, Any]]:
+    """Run non-blocking Wave64/CDNA static audit on ported HIP output."""
+    try:
+        from crossfire.agents.nodes import _run_post_translate_static_check
+
+        _text, advisories = _run_post_translate_static_check(hip_code, filename)
+        return advisories
+    except Exception:  # noqa: BLE001
+        return []
+
+
 async def _port_no_sandbox(
     cuda_source: str,
     filename: str,
@@ -211,6 +225,7 @@ async def _port_no_sandbox(
                 "tokens_used": response.tokens_used,
                 "cost_usd": response.cost_usd,
                 "sandbox": "disabled",
+                "static_advisories": _collect_unverified_static_advisories(response.code, filename),
             }
 
         # In auto mode without sandbox, try ProviderRegistry first if configured
@@ -230,6 +245,7 @@ async def _port_no_sandbox(
                     "tokens_used": response.tokens_used,
                     "cost_usd": response.cost_usd,
                     "sandbox": "disabled",
+                    "static_advisories": _collect_unverified_static_advisories(response.code, filename),
                 }
         except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).debug("Auto provider lookup fell back to HIPIFY: %s", exc)
@@ -248,6 +264,7 @@ async def _port_no_sandbox(
             "tokens_used": 0,
             "cost_usd": 0.0,
             "sandbox": "disabled",
+            "static_advisories": _collect_unverified_static_advisories(hipified, filename),
         }
     finally:
         if prev_allow_stub is None:
@@ -328,6 +345,7 @@ def _port_directory(source_dir: Path, args: argparse.Namespace) -> int:
                     "job_id": result.job_id,
                     "status": result.status.value,
                     "verification_level": result.verification_level.value,
+                    "static_advisories": list(getattr(result, "static_advisories", []) or []),
                 }
                 if result.error:
                     meta["error"] = result.error
@@ -435,10 +453,21 @@ def _handle_port(args: argparse.Namespace) -> int:
             "tokens_used": result.total_tokens,
             "cost_usd": result.total_cost_usd,
             "stub_mode": result.stub_mode,
+            "static_advisories": list(getattr(result, "static_advisories", []) or []),
         }
         if result.error:
             summary["error"] = result.error
 
+    advisories = summary.get("static_advisories") or []
+    if advisories:
+        sys.stderr.write(
+            f"Advisory: {len(advisories)} unverified static Wave64/CDNA finding(s) in translated output:\n"
+        )
+        for adv in advisories:
+            sys.stderr.write(
+                f"  - [unverified] {adv.get('file', out_target)}:{adv.get('line', 0)}: "
+                f"{adv.get('message', '')}\n"
+            )
     if translated_code:
         _write_output(translated_code, out_target)
     if out_target != "-":

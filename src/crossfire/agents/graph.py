@@ -442,6 +442,7 @@ async def run_agent(
             cache_hit=False,
             stub_mode=stub_mode,
             budget=budget,
+            static_advisories=list(final_state.get("static_advisories") or []),
             error=final_state.get("error"),
             completed_at=datetime.now(UTC),
         )
@@ -513,6 +514,7 @@ async def run_agent(
             analysis=latest_state.get("analysis"),  # type: ignore[arg-type]
             stub_mode=bool(latest_state.get("stub_mode", False)),
             budget=budget,
+            static_advisories=list(latest_state.get("static_advisories") or []),
             error=f"Budget exceeded: {e}",
             completed_at=datetime.now(UTC),
         )
