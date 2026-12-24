@@ -79,7 +79,7 @@ where = ["src"]
 include = ["crossfire*"]
 
 [tool.setuptools.package-data]
-crossfire = ["ui/*.html", "prompts/*.txt"]
+crossfire = ["py.typed", "ui/*.html", "prompts/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
