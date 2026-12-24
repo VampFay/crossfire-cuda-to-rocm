@@ -1,5 +1,8 @@
 name: "Crossfire Wave64 & ROCm Audit"
 description: "Audit CUDA (.cu/.cuh) files for AMD Wave64 and ROCm portability hazards with zero GPU required."
+branding:
+  icon: "shield"
+  color: "red"
 
 inputs:
   path:
