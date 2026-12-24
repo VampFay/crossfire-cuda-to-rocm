@@ -1,6 +1,7 @@
 # Crossfire
 
 [![CI](https://github.com/VampFay/crossfire-cuda-to-rocm/actions/workflows/ci.yml/badge.svg)](https://github.com/VampFay/crossfire-cuda-to-rocm/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/crossfire-rocm.svg)](https://pypi.org/project/crossfire-rocm/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![ROCm 7.2+](https://img.shields.io/badge/ROCm-7.2+-red.svg)](https://rocm.docs.amd.com/)
@@ -8,6 +9,8 @@
 ![Crossfire](https://raw.githubusercontent.com/VampFay/crossfire-cuda-to-rocm/main/assets/cover_image.png)
 
 Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 static auditor** (ready for CI use, with SARIF 2.1.0 output and a GitHub Action), a **provider-agnostic LLM repair agent** (Beta, pending live MI300X ROCm CI validation; Anthropic Claude, Ollama, vLLM, Fireworks, OpenAI, Gemini, OpenRouter), and an **ephemeral Docker ROCm compile-run-diff sandbox** (Beta, pending live ROCm hardware CI).
+
+> **Proof of Value (Zero GPU):** Across 5 flagship public CUDA repositories (`vllm`, `llama.cpp`, `faiss`, `cutlass`, `flash-attention` — 1,398 files, 444,078 LOC), `crossfire audit --target cdna` flags **1,153 AMD CDNA / Wave64 hazards in 31.74s**. See the [one-command proof-of-value table](benchmarks/BENCHMARKS.md#0-one-command-proof-of-value-5-flagship-cuda-repos).
 
 ## Maturity & Component Status
 
@@ -116,7 +119,7 @@ jobs:
         with:
           fetch-depth: 0
       # Pin a release tag (e.g. @v1.0.0) or full commit SHA in production workflows
-      - uses: VampFay/crossfire-cuda-to-rocm/.github/actions/audit@v1.0.0
+      - uses: VampFay/crossfire-cuda-to-rocm@v1.0.0
         with:
           path: "src/"
           target: "cdna"
@@ -127,6 +130,25 @@ jobs:
         if: always()
         with:
           sarif_file: crossfire.sarif
+```
+
+### Pre-Commit Hook
+
+Catch Wave64 traps locally before pushing by adding Crossfire to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/VampFay/crossfire-cuda-to-rocm
+    rev: v1.0.0
+    hooks:
+      - id: crossfire-audit
+        args: ["--target", "cdna", "--fail-on", "error"]
+```
+
+### Add the Crossfire Badge to Your README
+
+```markdown
+[![Wave64 Audited by Crossfire](https://img.shields.io/badge/Wave64%20Audited-Crossfire-red?logo=amd)](https://github.com/VampFay/crossfire-cuda-to-rocm)
 ```
 
 ---
