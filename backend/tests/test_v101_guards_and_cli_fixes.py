@@ -93,7 +93,9 @@ def test_readme_benchmark_wording_is_qualified() -> None:
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "1,080 static findings" in readme
     assert "1,153 AMD CDNA / Wave64 hazards" not in readme
-    assert "in-sample post-fix precision" in readme
+    assert "Out-of-Sample 100-Error Manual Precision Audit" in readme
+    assert "50/50" not in readme
+    assert "CI-Ready" not in readme
 
 
 # ============================================================

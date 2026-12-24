@@ -78,7 +78,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: VampFay/crossfire-cuda-to-rocm/.github/actions/audit@main
+      - uses: VampFay/crossfire-cuda-to-rocm@v1.0.2
         with:
           fail-on: error
           comment-pr: "true"

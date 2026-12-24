@@ -91,6 +91,11 @@ def _handle_audit(args: argparse.Namespace) -> int:
         sys.stderr.write(f"Error: baseline file not found: {args.baseline}\n")
         return 2
 
+    compile_commands = getattr(args, "compile_commands", None)
+    if compile_commands and not Path(compile_commands).is_file():
+        sys.stderr.write(f"Error: compile_commands file not found: {compile_commands}\n")
+        return 2
+
     ignore_rules: list[str] = []
     for raw_item in args.ignore or []:
         for part in str(raw_item).split(","):
@@ -105,6 +110,7 @@ def _handle_audit(args: argparse.Namespace) -> int:
                 target,
                 target=args.target,
                 ignore_rules=ignore_rules or None,
+                compile_commands=compile_commands,
             )
         )
 
@@ -774,6 +780,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="JSON",
         default=None,
         help="Path to a crossfire audit JSON baseline; suppress pre-existing findings",
+    )
+    audit_parser.add_argument(
+        "--compile-commands",
+        metavar="JSON",
+        default=None,
+        help="Path to compile_commands.json for build-aware translation-unit and header reachability",
     )
     audit_parser.set_defaults(handler=_handle_audit)
 

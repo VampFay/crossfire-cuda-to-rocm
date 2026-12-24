@@ -81,7 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run Crossfire audit composite action
-        uses: ./.github/actions/audit
+        uses: ./
         with:
           path: samples/cuda
           target: cdna

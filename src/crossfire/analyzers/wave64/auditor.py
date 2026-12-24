@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
+import shlex
 import sys
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +34,130 @@ from crossfire.analyzers.wave64.rules import (
     _normalize_target,
     load_audit_config,
 )
+
+_HEADER_SUFFIXES: frozenset[str] = frozenset({".h", ".hpp", ".cuh", ".hxx"})
+_INCLUDE_LINE_RE = re.compile(r'^\s*#\s*include\s+["<]([^">]+)[">]')
+_HIP_CMD_RE = re.compile(r"(?:\bhipcc\b|\bamdclang\b|-x\s+hip\b|-D\s*(?:USE_ROCM|__HIP_PLATFORM_AMD__)\b)")
+_NVCC_CMD_RE = re.compile(r"(?:\bnvcc\b|-x\s+cu\b)")
+_UNVERIFIED_HEADER_NOTE = (
+    " (header reachability unverified; pass --compile-commands for build-aware gating)"
+)
+
+
+def _extract_live_includes(text: str, *, target: TargetArch) -> list[str]:
+    """Return `#include` targets that appear on non-CUDA-only lines."""
+    cuda_only = _find_cuda_only_lines(text, target=target)
+    includes: list[str] = []
+    for line_no, raw_line in enumerate(text.splitlines(), start=1):
+        if line_no in cuda_only:
+            continue
+        m = _INCLUDE_LINE_RE.match(raw_line)
+        if m:
+            includes.append(m.group(1).strip())
+    return includes
+
+
+def _parse_include_dirs(entry: dict[str, Any], base_dir: Path) -> list[Path]:
+    """Extract -I / -isystem include directories from a compile_commands.json entry."""
+    args: list[str] = []
+    if isinstance(entry.get("arguments"), list):
+        args = [str(a) for a in entry["arguments"]]
+    elif isinstance(entry.get("command"), str):
+        try:
+            args = shlex.split(entry["command"])
+        except ValueError:
+            args = entry["command"].split()
+
+    dirs: list[Path] = []
+    idx = 0
+    while idx < len(args):
+        tok = args[idx]
+        inc: str | None = None
+        if tok in ("-I", "-isystem") and idx + 1 < len(args):
+            inc = args[idx + 1]
+            idx += 2
+        elif tok.startswith("-I") and len(tok) > 2:
+            inc = tok[2:]
+            idx += 1
+        elif tok.startswith("-isystem") and len(tok) > 8:
+            inc = tok[8:]
+            idx += 1
+        else:
+            idx += 1
+        if inc:
+            p = Path(inc)
+            resolved = p if p.is_absolute() else (base_dir / p)
+            try:
+                dirs.append(resolved.resolve())
+            except OSError:
+                continue
+    return dirs
+
+
+def _resolve_compile_commands(
+    cc_path: Path,
+    root: Path,
+    *,
+    target: TargetArch,
+) -> set[Path]:
+    """Resolve active source files and live-included headers from compile_commands.json."""
+    raw = json.loads(cc_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise TypeError("compile_commands.json must contain a JSON array")
+
+    def _cmd_str(entry: dict[str, Any]) -> str:
+        if isinstance(entry.get("command"), str):
+            return entry["command"]
+        if isinstance(entry.get("arguments"), list):
+            return " ".join(str(a) for a in entry["arguments"])
+        return ""
+
+    valid_entries = [e for e in raw if isinstance(e, dict) and e.get("file")]
+    hip_entries = [e for e in valid_entries if _HIP_CMD_RE.search(_cmd_str(e))]
+    nvcc_entries = [e for e in valid_entries if _NVCC_CMD_RE.search(_cmd_str(e))]
+    active_entries = hip_entries if (hip_entries and nvcc_entries) else valid_entries
+
+    reachable: set[Path] = set()
+    queue: list[tuple[Path, list[Path]]] = []
+
+    for entry in active_entries:
+        base_dir = Path(str(entry.get("directory") or cc_path.parent))
+        src_raw = Path(str(entry["file"]))
+        src_path = src_raw if src_raw.is_absolute() else (base_dir / src_raw)
+        try:
+            resolved_src = src_path.resolve()
+        except OSError:
+            continue
+        if not resolved_src.is_file():
+            continue
+        inc_dirs = _parse_include_dirs(entry, base_dir)
+        if resolved_src not in reachable:
+            reachable.add(resolved_src)
+            queue.append((resolved_src, inc_dirs))
+
+    # Transitively resolve live-included headers within the scanned root
+    while queue:
+        cur_file, inc_dirs = queue.pop()
+        try:
+            text = cur_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        search_dirs = [cur_file.parent, *inc_dirs, root]
+        for inc_rel in _extract_live_includes(text, target=target):
+            for sdir in search_dirs:
+                cand = sdir / inc_rel
+                if cand.is_file():
+                    try:
+                        res_cand = cand.resolve()
+                    except OSError:
+                        break
+                    if res_cand not in reachable:
+                        reachable.add(res_cand)
+                        if res_cand.is_relative_to(root):
+                            queue.append((res_cand, inc_dirs))
+                    break
+
+    return reachable
 
 
 def _resolve_tree_sitter_parser():
@@ -124,6 +251,7 @@ def audit_path(
     ignore_rules: Sequence[str] | set[str] | frozenset[str] | None = None,
     exclude: Sequence[str] | None = None,
     max_workers: int | None = None,
+    compile_commands: Path | str | None = None,
 ) -> list[AuditFinding]:
     """Audit a single file or recursively scan a directory for CUDA/C++/build files."""
     target_path = Path(path)
@@ -149,6 +277,13 @@ def audit_path(
         )
 
     root = target_path.resolve()
+    cc_reachable: set[Path] | None = None
+    if compile_commands is not None:
+        cc_path = Path(compile_commands)
+        if not cc_path.is_file():
+            raise FileNotFoundError(f"compile_commands.json not found: {compile_commands}")
+        cc_reachable = _resolve_compile_commands(cc_path, root, target=effective_target)
+
     files_to_scan: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(target_path, followlinks=False):
         safe_dirnames: list[str] = []
@@ -172,24 +307,75 @@ def audit_path(
                     continue
                 if not resolved.is_relative_to(root):
                     continue
-            rel_posix = candidate.resolve().relative_to(root).as_posix()
+            else:
+                resolved = candidate.resolve()
+            rel_posix = resolved.relative_to(root).as_posix()
             if _is_excluded(rel_posix, merged_excludes):
                 continue
             if fname in _TARGET_FILENAMES or candidate.suffix.lower() in (
                 _TARGET_SUFFIXES | {".cmake", ".mk"}
             ):
+                if (
+                    cc_reachable is not None
+                    and not _is_build_file(fname)
+                    and resolved not in cc_reachable
+                ):
+                    continue
                 files_to_scan.append(candidate)
 
     sorted_files = sorted(files_to_scan, key=lambda p: p.as_posix())
 
+    # Without compile_commands.json, track which headers are live-included by source files
+    live_included_headers: set[str] | None = None
+    if cc_reachable is None:
+        has_headers = any(p.suffix.lower() in _HEADER_SUFFIXES for p in sorted_files)
+        if has_headers:
+            live_included_headers = set()
+            for src_file in sorted_files:
+                if src_file.suffix.lower() in _HEADER_SUFFIXES or _is_build_file(src_file.name):
+                    continue
+                src_text = src_file.read_text(encoding="utf-8", errors="replace")
+                for inc in _extract_live_includes(src_text, target=effective_target):
+                    live_included_headers.add(inc)
+                    live_included_headers.add(Path(inc).name)
+
+    def _is_unverified_header(file_path: Path) -> bool:
+        if live_included_headers is None:
+            return False
+        if file_path.suffix.lower() not in _HEADER_SUFFIXES:
+            return False
+        rel_str = file_path.resolve().relative_to(root).as_posix()
+        if rel_str in live_included_headers or file_path.name in live_included_headers:
+            return False
+        # Also allow suffix match on relative include paths (e.g. "foo/bar.cuh")
+        return not any(
+            rel_str.endswith(f"/{inc}") or rel_str == inc for inc in live_included_headers
+        )
+
     def _audit_one(file_path: Path) -> list[AuditFinding]:
         text = file_path.read_text(encoding="utf-8", errors="replace")
-        return audit_source(
+        file_findings = audit_source(
             text,
             filename=file_path.as_posix(),
             target=effective_target,
             ignore_rules=merged_ignores,
         )
+        if _is_unverified_header(file_path):
+            file_findings = [
+                replace(
+                    f,
+                    severity="warning",
+                    message=(
+                        f"{f.message}{_UNVERIFIED_HEADER_NOTE}"
+                        if _UNVERIFIED_HEADER_NOTE not in f.message
+                        else f.message
+                    ),
+                )
+                if f.severity == "error"
+                else f
+                for f in file_findings
+            ]
+        return file_findings
 
     all_findings: list[AuditFinding] = []
     workers = (
@@ -206,4 +392,3 @@ def audit_path(
             all_findings.extend(_audit_one(file_path))
 
     return all_findings
-

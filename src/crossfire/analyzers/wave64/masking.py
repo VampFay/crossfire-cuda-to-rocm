@@ -226,6 +226,9 @@ _CUDA_UNDEFINED_MACROS: frozenset[str] = frozenset({
     "CUDA_VERSION",
     "GGML_CUDA_ARCH",
     "CP_ASYNC_AVAILABLE",
+    "ASYNC_COPY_AVAILABLE",
+    "PTX_AVAILABLE",
+    "__libcuda_ptx_isa",
     "TMA_AVAILABLE",
     "CUDA_TENSOR_CORE_AVAILABLE",
 })
