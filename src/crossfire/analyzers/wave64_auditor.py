@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import html
 import json
 import os
 import re
@@ -2529,3 +2530,84 @@ def format_sarif(findings: list[AuditFinding]) -> str:
         ],
     }
     return json.dumps(sarif, indent=2)
+
+
+def _escape_md_cell(text: str) -> str:
+    """Escape HTML tags (<, >, &), pipes, backticks, and newlines for Markdown tables."""
+    single_line = str(text).replace("\r", " ").replace("\n", " ").strip()
+    return html.escape(single_line, quote=False).replace("|", "\\|").replace("`", "\\`")
+
+
+def format_markdown(findings: list[AuditFinding]) -> str:
+    """Format audit findings as GitHub-flavored Markdown with escaped C++/CUDA markup."""
+    errors = sum(1 for f in findings if f.severity == "error")
+    warnings = sum(1 for f in findings if f.severity == "warning")
+    infos = sum(1 for f in findings if f.severity == "info")
+
+    lines = [
+        "# Crossfire Wave64 & ROCm Audit Report",
+        "",
+        f"**Total:** {len(findings)} | **Errors:** {errors} | **Warnings:** {warnings} | **Info:** {infos}",
+        "",
+    ]
+    if not findings:
+        lines.append("No Wave64 or ROCm portability hazards detected.")
+        return "\n".join(lines) + "\n"
+
+    lines.extend(
+        [
+            "| Severity | Rule | Location | Message | Snippet |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+    )
+    for f in findings:
+        sev = _escape_md_cell(f.severity.upper())
+        rule = _escape_md_cell(f.rule_id)
+        loc = _escape_md_cell(f"{f.file}:{f.line}:{f.column}")
+        msg = _escape_md_cell(f.message)
+        snip = _escape_md_cell(f.snippet)
+        lines.append(f"| `{sev}` | `{rule}` | `{loc}` | {msg} | <code>{snip}</code> |")
+    return "\n".join(lines) + "\n"
+
+
+def format_html(findings: list[AuditFinding]) -> str:
+    """Format audit findings as a standalone HTML report with all fields HTML-escaped."""
+    errors = sum(1 for f in findings if f.severity == "error")
+    warnings = sum(1 for f in findings if f.severity == "warning")
+    infos = sum(1 for f in findings if f.severity == "info")
+
+    rows: list[str] = []
+    for f in findings:
+        sev_cls = html.escape(f.severity, quote=True)
+        sev = html.escape(f.severity.upper(), quote=True)
+        rule = html.escape(f.rule_id, quote=True)
+        loc = html.escape(f"{f.file}:{f.line}:{f.column}", quote=True)
+        msg = html.escape(f.message, quote=True)
+        snip = html.escape(f.snippet, quote=True)
+        sug = html.escape(f.suggestion, quote=True)
+        rows.append(
+            f'<tr class="sev-{sev_cls}">'
+            f"<td><code>{sev}</code></td>"
+            f"<td><code>{rule}</code></td>"
+            f"<td><code>{loc}</code></td>"
+            f"<td>{msg}<br><small>{sug}</small></td>"
+            f"<td><pre><code>{snip}</code></pre></td>"
+            f"</tr>"
+        )
+
+    body = (
+        "<table><thead><tr>"
+        "<th>Severity</th><th>Rule</th><th>Location</th><th>Message</th><th>Snippet</th>"
+        "</tr></thead><tbody>" + "\n".join(rows) + "</tbody></table>"
+        if rows
+        else "<p>No Wave64 or ROCm portability hazards detected.</p>"
+    )
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en"><head><meta charset="utf-8">'
+        "<title>Crossfire Wave64 &amp; ROCm Audit Report</title></head><body>\n"
+        "<h1>Crossfire Wave64 &amp; ROCm Audit Report</h1>\n"
+        f"<p>Total: {len(findings)} | Errors: {errors} | Warnings: {warnings} | Info: {infos}</p>\n"
+        f"{body}\n"
+        "</body></html>\n"
+    )

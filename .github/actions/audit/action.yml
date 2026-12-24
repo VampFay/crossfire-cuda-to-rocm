@@ -240,12 +240,14 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         INPUT_TARGET: ${{ inputs.target }}
         JSON_REPORT_PATH: ${{ steps.audit.outputs.report-file }}
       run: |
         set -euo pipefail
         python - <<'PY'
+        import html
         import json
         import os
         import urllib.error
@@ -257,8 +259,13 @@ runs:
         report_path = os.environ.get("JSON_REPORT_PATH", "")
         token = os.environ.get("GITHUB_TOKEN", "")
         repo = os.environ.get("GITHUB_REPOSITORY", "")
+        pr_head_repo = os.environ.get("PR_HEAD_REPO", "")
         pr_number = os.environ.get("PR_NUMBER", "")
         target = os.environ.get("INPUT_TARGET", "all")
+
+        if pr_head_repo and repo and pr_head_repo != repo:
+            print("::notice::Skipping PR summary comment on forked pull request (read-only GITHUB_TOKEN).")
+            raise SystemExit(0)
 
         if not (report_path and os.path.isfile(report_path) and token and repo and pr_number):
             raise SystemExit(0)
@@ -275,7 +282,8 @@ runs:
         infos = len(findings) - errors - warnings
 
         def esc_md(text: str) -> str:
-            return str(text).replace("|", "\\|").replace("\r", " ").replace("\n", " ").strip()
+            cleaned = str(text).replace("\r", " ").replace("\n", " ").strip()
+            return html.escape(cleaned, quote=False).replace("|", "\\|").replace("`", "\\`")
 
         lines = [
             MARKER,
