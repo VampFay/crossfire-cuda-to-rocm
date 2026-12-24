@@ -1,0 +1,1347 @@
+"""Tree-sitter AST checks and regex rule detectors for Wave64 & ROCm portability."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from crossfire.analyzers.wave64.masking import (
+    _GPU_IDENT_RE,
+    _HIP_ALIAS_DEFINE_RE,
+    _WARP_SIZE_GUARD_RE,
+    _find_device_scope_lines,
+    _find_pre_rocm7_lines,
+    _get_tree_sitter_parser,
+    _LineIndex,
+    _mask_cpp_comments_only,
+    _mask_hash_comments,
+    _strip_cpp_comments_and_strings,
+)
+from crossfire.analyzers.wave64.rules import (
+    _RULE_CATALOG,
+    AuditFinding,
+    Severity,
+    TargetArch,
+    _add_finding,
+    _is_build_file,
+    _is_suppressed,
+)
+
+# ============================================================
+# Compiled rule regex patterns
+# ============================================================
+
+_WARP_SYNC_FN = (
+    r"(?:__shfl_(?:up_|down_|xor_)?sync|__ballot_sync|__any_sync|__all_sync|__match_(?:any|all)_sync)"
+)
+_MASK_32_EXPR = (
+    r"(?:0[xX][fF]{8}(?:[uU](?:[lL]{0,2})?)?\b|~\s*0[uU]\b|\bUINT_MAX\b|\bUINT32_MAX\b)"
+)
+_EXPR_LHS = r"(?:\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|\))"
+_TYPE_32BIT = (
+    r"(?:(?:std::)?u?int32_t|unsigned\s+int|unsigned(?!\s+(?:long|short|char|int128|__int128)))"
+)
+
+# (pattern, message, suggestion, requires_device_or_gpu_ident)
+_W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
+    (
+        re.compile(
+            r"#\s*define\s+\w*(?:WARP_?SIZE|WARP_?SZ|WARP_?WIDTH|SUBGROUP_?SIZE)\w*\s+32\b",
+            re.IGNORECASE,
+        ),
+        "Hardcoded warp size macro set to 32.",
+        "Replace `#define WARP_SIZE 32` with runtime `warpSize` (64 on CDNA Wave64, 32 on RDNA/CUDA).",
+        False,
+    ),
+    (
+        re.compile(
+            r"#\s*define\s+\w*WARP_?MASK\w*\s+(?:31|0x1[fF])\b",
+            re.IGNORECASE,
+        ),
+        "Hardcoded Wave32 warp lane mask (31 / 0x1F).",
+        "Compute the lane mask dynamically via `(warpSize - 1)` instead of `31`.",
+        False,
+    ),
+    (
+        re.compile(
+            r"\b(?:(?:constexpr|const|static)\s+)*(?:int|unsigned(?:\s+int)?|size_t|uint32_t|auto)\s+"
+            r"(?:k?[Ww]arp_?[Ss]ize|WARP_?SIZE)\s*=\s*32\b"
+        ),
+        "Hardcoded warp size constant initialized to 32.",
+        "Use `warpSize` instead of a compile-time constant `32`.",
+        False,
+    ),
+    (
+        re.compile(rf"{_EXPR_LHS}\s*&\s*(?P<op>31|0x1[fF])\b"),
+        "Bitwise lane extraction `& 31` assumes 32-thread warps.",
+        "Use `tid & (warpSize - 1)` or `tid % warpSize` so all 64 lanes are indexed on Wave64.",
+        True,
+    ),
+    (
+        re.compile(rf"{_EXPR_LHS}\s*%\s*(?P<op>32)\b"),
+        "Modulo `% 32` assumes 32-thread warps.",
+        "Replace `% 32` with `% warpSize`.",
+        True,
+    ),
+    (
+        re.compile(rf"{_EXPR_LHS}\s*>>\s*(?P<op>5)\b"),
+        "Bitshift `>> 5` divides by 32 and assumes Wave32 warp IDs.",
+        "Replace `>> 5` with `/ warpSize` (or `(warpSize == 64 ? 6 : 5)`).",
+        True,
+    ),
+    (
+        re.compile(
+            r"\b(?:shared\w*|sdata\w*|smem\w*)\s*\[[^\]]*(?P<op>/\s*32)\b",
+        ),
+        "Shared-memory warp indexing divides by hardcoded `32`.",
+        "Index shared memory by `tid / warpSize` and size buffers with `blockDim.x / warpSize`.",
+        True,
+    ),
+    (
+        re.compile(
+            r"\b(?:tid|tidx|threadIdx\.x|lane|lane_?id|laneId|warp|warp_?id|warpId|wid|"
+            r"blockDim\.x|BLOCK_SIZE|THREADS|num_?warps|nwarps)\b[^;\n]*(?P<op>/\s*32)\b"
+        ),
+        "Warp/thread math divides by hardcoded `32`.",
+        "Replace `/ 32` with `/ warpSize`.",
+        True,
+    ),
+    (
+        re.compile(
+            r"(?:\b(?:warp\w*|wid|lane\w*)\s*=\s*[^;\n]*(?:\*\s*32|<<\s*5)"
+            r"|\b(?:warp\w*|wid)\s*\*\s*32\b|\b32\s*\*\s*(?:warp\w*|wid))\b"
+        ),
+        "Warp offset math multiplies by 32 / shifts by 5.",
+        "Multiply by `warpSize` instead of hardcoded `32` or `<< 5`.",
+        True,
+    ),
+    (
+        re.compile(
+            r"\b__shared__\s+[\w:<>]+\s+\w*(?:warp|reduce|sum|sdata|shared)\w*\s*\[\s*32\s*\](?!\s*\[)"
+        ),
+        "1D per-warp shared-memory array sized to 32 assumes Wave32 or <=32 warps.",
+        "Size shared arrays dynamically or for Wave64 (`64` / `blockDim.x / warpSize`).",
+        False,
+    ),
+)
+
+_W64_002_CALL_RE = re.compile(
+    rf"\b{_WARP_SYNC_FN}\s*\(\s*(?:\([^)]+\)\s*)?(?P<mask>{_MASK_32_EXPR})"
+)
+_W64_002_ACTIVEMASK_RE = re.compile(
+    rf"(?:__activemask\s*\(\s*\)[^;\n]*(?P<mask1>{_MASK_32_EXPR})"
+    rf"|(?P<mask2>{_MASK_32_EXPR})[^;\n]*__activemask\s*\(\s*\))"
+)
+
+_W64_003_DECL_RE = re.compile(
+    rf"\b(?P<decl>{_TYPE_32BIT})\s+[A-Za-z_]\w*\s*=\s*"
+    rf"(?:__ballot(?:_sync)?|__activemask)\s*\("
+)
+_W64_003_CAST_RE = re.compile(
+    rf"(?:\(\s*{_TYPE_32BIT}\s*\)|static_cast\s*<\s*{_TYPE_32BIT}\s*>\s*\()\s*"
+    rf"(?:__ballot(?:_sync)?|__activemask)\s*\("
+)
+
+_W64_004_LOOP_RE = re.compile(
+    r"\bfor\s*\(\s*(?:(?:int|unsigned(?:\s+int)?|uint32_t|size_t)\s+)?(?P<var>[A-Za-z_]\w*)\s*=\s*16\b"
+    r"[^;]*;[^;]*;\s*[^)]*(?:/=\s*2|>>=\s*1|=\s*(?P=var)\s*/\s*2|=\s*(?P=var)\s*>>\s*1)"
+)
+_SHFL_CALL_RE = re.compile(r"\b__shfl(?:_(?:up|down|xor))?(?:_sync)?\s*\(")
+_UNROLLED_SHFL_16_RE = re.compile(
+    r"\b__shfl_(?:down|xor)(?:_sync)?\s*\([^;\n]*,\s*16\s*(?:,|\))"
+)
+_UNROLLED_SHFL_32_RE = re.compile(
+    r"\b__shfl_(?:down|xor)(?:_sync)?\s*\([^;\n]*,\s*32\s*(?:,|\))"
+)
+
+# CF-W64-005: 32-bit bit-intrinsics on ballot/activemask values
+_INTRINSIC_32_RE = re.compile(
+    r"\b(?P<fn>__(?:popc|ffs|clz|brev))\s*\(\s*(?P<arg>[^()\n;]+)\s*\)"
+)
+_INTRINSIC_32_NESTED_RE = re.compile(
+    r"\b(?P<fn>__(?:popc|ffs|clz|brev))\s*\(\s*(?:__ballot(?:_sync)?|__activemask)\s*\("
+)
+_BALLOT_VAR_ASSIGN_RE = re.compile(
+    r"\b(?P<var>[A-Za-z_]\w*)\s*=\s*(?:\([^)]+\)\s*)?(?:__ballot(?:_sync)?|__activemask)\s*\("
+)
+
+# CF-W64-006: 32-bit lane bit-shift
+_LANE_SHIFT_RE = re.compile(
+    r"\b(?P<lit>1[uU]?|0x0*1[uU]?)\b\s*<<\s*(?P<rhs>\([^)\n]+\)|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
+)
+_LANE_SHIFT_RHS_RE = re.compile(
+    r"\b(?:lane\w*|threadIdx(?:\.[xyz])?|tid\w*|src_?lane|warp_?lane)\b",
+    re.IGNORECASE,
+)
+_WIDE_SHIFT_CAST_RE = re.compile(
+    r"(?:(?:std::)?u?int64_t|unsigned\s+long\s+long|size_t|uintptr_t|[A-Za-z_]\w*mask\w*_t)"
+    r"\s*(?:\)\s*|>\s*\(\s*)?$"
+)
+
+# CF-W64-007: __syncwarp(partial_mask)
+_SYNCWARP_RE = re.compile(r"\b__syncwarp\s*\(")
+_FULL_SYNCWARP_MASKS = frozenset({
+    "0xffffffff",
+    "0xffffffffu",
+    "0xfffffffful",
+    "0xffffffffull",
+    "0xffffffffffffffff",
+    "0xffffffffffffffffu",
+    "0xffffffffffffffffull",
+    "~0",
+    "~0u",
+    "~0ul",
+    "~0ull",
+    "-1",
+    "uint_max",
+    "uint32_max",
+})
+
+# CF-CDNA-001: Hardware texture/surface APIs unsupported on CDNA
+_CDNA_TEXTURE_RE = re.compile(
+    r"\b(?:tex(?:1D|2D|3D|1Dfetch|1DLod|2DLod|2Dgather|1DLayered|2DLayered|Cubemap)(?:Layered)?"
+    r"|surf(?:1D|2D|3D)(?:read|write)"
+    r"|(?:cuda|hip)(?:TextureObject_t|SurfaceObject_t|CreateTextureObject|DestroyTextureObject"
+    r"|CreateSurfaceObject|DestroySurfaceObject))\b"
+)
+
+# CF-ARCH-001: NVIDIA-only async copy / TMA / Hopper primitives
+_ARCH_ASYNC_TMA_RE = re.compile(
+    r"\b(?:__pipeline_memcpy_async|__pipeline_commit|__pipeline_wait_prior"
+    r"|cuda::memcpy_async|cuda::pipeline|cp\.async(?:\.bulk)?"
+    r"|CUtensorMap|cuTensorMapEncode(?:Tiled|Im2col))\b"
+)
+
+# CF-FP8-001: CUDA FP8 headers / types
+_FP8_INCLUDE_RE = re.compile(
+    r"#\s*include\s*[<\"](?:[^>\"]*/)?cuda_fp8\.h(?:pp)?[>\"]"
+)
+_FP8_SYM_RE = re.compile(
+    r"\b(?:__nv_fp8(?:x[24])?_(?:e4m3|e5m2)|__nv_fp8_storage_t|__nv_cvt_float_to_fp8)\b"
+)
+
+# CF-ROCM-001: Deprecated ROCm 7.x wavefront macro
+_ROCM_WAVEFRONT_MACRO_RE = re.compile(r"\b__AMDGCN_WAVEFRONT_SIZE(?:__)?\b")
+
+_LAUNCH_BOUNDS_RE = re.compile(r"\b__launch_bounds__\s*\(")
+_ASM_RE = re.compile(
+    r"\b(?:__asm__|__asm|asm)\s*(?:(?:__volatile__|volatile|inline|goto)\s*)*\("
+)
+_AMDGPU_ASM_OPCODE_RE = re.compile(
+    r"\b(?:(?:v|s|ds|flat|global|buffer|tbuffer|image|exp)_[a-z0-9_]+"
+    r"|s_(?:waitcnt|nop|barrier|sendmsg|wakeup|sleep))\b"
+)
+_AMDGPU_ASM_CONSTRAINT_RE = re.compile(r'"[+=&%]*[va]"')
+_PTX_OPCODE_RE = re.compile(
+    r"\b(?:mov|ld|st|add|sub|mul|fma|mad|bar|membar|prefetch|cp\.async|"
+    r"w?mma|wgmma|red|atom|shfl|vote|activemask)\.[a-z0-9_]+\b|"
+    r"\.(?:reg|param|shared|global|local)\b"
+)
+
+
+def _is_amdgpu_inline_asm(asm_text: str) -> bool:
+    """Return True if an inline assembly block clearly targets AMDGPU ISA rather than PTX."""
+    if _PTX_OPCODE_RE.search(asm_text):
+        return False
+    return bool(
+        _AMDGPU_ASM_OPCODE_RE.search(asm_text)
+        or _AMDGPU_ASM_CONSTRAINT_RE.search(asm_text)
+    )
+
+_WMMA_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:(?:nv)?cuda/)?mma\.h[>"]')
+_WMMA_NS_RE = re.compile(r"\bnvcuda\s*::\s*wmma\b|(?<!roc)\bwmma\s*::")
+_WMMA_PTX_RE = re.compile(r"\b(?:w?mma\.sync|wgmma\.mma_async)\b")
+
+_CG_SUBWARP_RE = re.compile(
+    r"\b(?:(?:cooperative_groups|cg)\s*::\s*)?tiled_partition\s*<\s*(?:32|16|8|4|2)\s*>"
+)
+
+_LIB_RULES: tuple[tuple[str, Severity, re.Pattern[str], str, str], ...] = (
+    (
+        "cudnn",
+        "warning",
+        re.compile(r"#\s*include\s*[<\"][^>\"]*cudnn[^>\"]*[>\"]|\bcudnn[A-Z]\w*|\bCUDNN_\w+"),
+        "cuDNN API/header detected; requires semantic migration to AMD MIOpen.",
+        "Replace cuDNN descriptors and calls with MIOpen (`<miopen/miopen.h>`, `miopenHandle_t`, `miopenConvolutionForward`).",
+    ),
+    (
+        "cublaslt",
+        "warning",
+        re.compile(r"#\s*include\s*[<\"][^>\"]*cublasLt[^>\"]*[>\"]|\bcublasLt[A-Z]\w*|\bCUBLASLT_\w+"),
+        "cuBLASLt API detected; requires migration to hipBLASLt.",
+        "Replace `cublasLt*` symbols with `hipblasLt*` (`<hipblaslt/hipblaslt.h>`).",
+    ),
+    (
+        "tf32",
+        "warning",
+        re.compile(r"\b(?:CUBLAS_TF32_TENSOR_OP_MATH|CUBLAS_COMPUTE_32F_FAST_TF32|TF32)\b"),
+        "NVIDIA TF32 precision mode detected; AMD CDNA GPUs have no hardware TF32.",
+        "Use `HIPBLAS_COMPUTE_32F` (FP32) or `FP16`/`BF16` MFMA matrix paths instead of TF32.",
+    ),
+    (
+        "cufft",
+        "info",
+        re.compile(r"#\s*include\s*[<\"][^>\"]*cufft[^>\"]*[>\"]|\bcufft[A-Z]\w*|\bCUFFT_\w+"),
+        "cuFFT API detected; migrate to hipFFT / rocFFT.",
+        "Replace `<cufft.h>` and `cufft*` calls with `<hipfft/hipfft.h>` and `hipfft*`.",
+    ),
+    (
+        "curand",
+        "info",
+        re.compile(r"#\s*include\s*[<\"][^>\"]*curand[^>\"]*[>\"]|\bcurand(?:_kernel)?[A-Z_]?\w*|\bCURAND_\w+"),
+        "cuRAND API detected; migrate to hipRAND / rocRAND.",
+        "Replace `curand*` headers and APIs with `<hiprand/hiprand.h>` / `<hiprand/hiprand_kernel.h>` and `hiprand*`.",
+    ),
+    (
+        "nccl",
+        "info",
+        re.compile(r"#\s*include\s*[<\"][^>\"]*nccl[^>\"]*[>\"]|\bnccl[A-Z]\w*|\bNCCL_\w+"),
+        "NCCL collective communication API detected; migrate to AMD RCCL.",
+        "Link against `rccl` (`<rccl/rccl.h>`); HIP/RCCL retains compatible `nccl*` symbols.",
+    ),
+    (
+        "cudaResourceDesc",
+        "warning",
+        re.compile(r"\bcudaResourceDesc\b"),
+        "CUDA runtime texture descriptor `cudaResourceDesc` requires HIP runtime mapping.",
+        "Use HIP runtime `hipResourceDesc` (not driver-API `HIP_RESOURCE_DESC`).",
+    ),
+)
+
+_NVCC_FLAG_RULES: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
+    (
+        "nvcc:--maxregcount",
+        re.compile(r"(?:--maxregcount|-maxrregcount)(?:=\d+|\s+\d+)?\b"),
+        "Unsupported nvcc flag `--maxregcount` / `-maxrregcount`.",
+        "Remove nvcc register cap or use `-mllvm -amdgpu-vgpr-count=...` / `__launch_bounds__` for hipcc.",
+    ),
+    (
+        "nvcc:-gencode",
+        re.compile(r"(?:-gencode|--generate-code)(?:=|\s+)[^\s;\"']+"),
+        "Unsupported nvcc flag `-gencode`.",
+        "Replace `-gencode` with `--offload-arch=gfx942` (or target AMDGPU ISA) for hipcc.",
+    ),
+    (
+        "nvcc:--use_fast_math",
+        re.compile(r"(?:--use_fast_math|-use_fast_math)\b"),
+        "Unsupported nvcc flag `--use_fast_math`.",
+        "Replace `--use_fast_math` with `-ffast-math` for hipcc/clang.",
+    ),
+    (
+        "nvcc:-Xptxas",
+        re.compile(r"-Xptxas(?:=|\s+)[^\s;\"']+"),
+        "Unsupported nvcc flag `-Xptxas` targets NVIDIA PTX assembler.",
+        "Remove `-Xptxas` options or pass AMDGPU LLVM options via `-mllvm` for hipcc.",
+    ),
+)
+
+
+def _split_top_level_args(text: str, open_paren_idx: int) -> list[str] | None:
+    """Split comma-separated arguments starting at `open_paren_idx`."""
+    if open_paren_idx >= len(text) or text[open_paren_idx] != "(":
+        return None
+    depth = 0
+    current: list[str] = []
+    args: list[str] = []
+    i = open_paren_idx
+    while i < len(text):
+        ch = text[i]
+        if ch == "(":
+            if depth > 0:
+                current.append(ch)
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                arg = "".join(current).strip()
+                if arg or args:
+                    args.append(arg)
+                return args
+            current.append(ch)
+        elif ch == "," and depth == 1:
+            args.append("".join(current).strip())
+            current = []
+        elif depth >= 1:
+            current.append(ch)
+        i += 1
+    return None
+
+
+def _run_tree_sitter_audit(
+    source: str,
+    filename: str,
+    line_index: _LineIndex,
+    findings: list[AuditFinding],
+    seen: set[tuple[str, int, int]],
+    *,
+    suppressed_lines: dict[int, set[str] | None],
+    ignore_rules: frozenset[str],
+    cuda_only_lines: set[int],
+    parsed_tree: tuple[bytes, Any] | None = None,
+) -> None:
+    """Run AST-based checks via tree-sitter when available."""
+    if parsed_tree is not None:
+        source_bytes, tree = parsed_tree
+    else:
+        parser = _get_tree_sitter_parser()
+        if parser is None:
+            return
+        try:
+            source_bytes = source.encode("utf-8")
+            tree = parser.parse(source_bytes)
+        except (UnicodeDecodeError, RuntimeError, TypeError, ValueError):
+            return
+
+    def _text(node) -> str:
+        return source_bytes[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+    def _is_32bit_decl(decl_node) -> bool:
+        """Check whether a declaration node declares a 32-bit integer type."""
+        type_parts: list[str] = []
+        for child in decl_node.children:
+            if child.type in ("init_declarator", "identifier", ";"):
+                break
+            if child.type != "comment":
+                type_parts.append(_text(child))
+        type_str = " ".join(type_parts)
+        if any(w in type_str for w in ("long", "short", "char", "64")):
+            return False
+        return bool(re.search(rf"\b{_TYPE_32BIT}\b", type_str))
+
+    def _extract_decl_var_names(decl_node) -> list[str]:
+        names: list[str] = []
+        for child in decl_node.children:
+            if child.type == "identifier":
+                names.append(_text(child))
+            elif child.type == "init_declarator":
+                for sub in child.children:
+                    if sub.type == "identifier":
+                        names.append(_text(sub))
+                        break
+        return names
+
+    def _contains_shfl(node) -> bool:
+        if node.type == "comment" or node.type in (
+            "string_literal",
+            "raw_string_literal",
+            "char_literal",
+        ):
+            return False
+        if node.type == "call_expression":
+            for c in node.children:
+                if c.type == "identifier" and _text(c).startswith("__shfl"):
+                    return True
+        return any(_contains_shfl(c) for c in node.children)
+
+    def _for_starts_at_16_halving(for_node) -> bool:
+        header_parts: list[str] = []
+        for child in for_node.children:
+            if (
+                child.type in ("compound_statement", "expression_statement", "return_statement")
+                and child.prev_sibling is not None
+                and _text(child.prev_sibling) == ")"
+            ):
+                break
+            header_parts.append(_text(child))
+            if _text(child) == ")":
+                break
+        header = " ".join(header_parts)
+        return bool(_W64_004_LOOP_RE.search(header))
+
+    def _is_ballot_rhs(rhs_text: str) -> bool:
+        cleaned = re.sub(r"^\s*(?:\([^)]+\)\s*)*", "", rhs_text.strip())
+        return bool(re.match(r"^(?:__ballot(?:_sync)?|__activemask)\s*\(", cleaned))
+
+    def _visit(node, vars_32bit: set[str], ballot_vars: set[str]) -> None:
+        if node.type == "comment":
+            return
+
+        if node.type == "function_definition":
+            local_32: set[str] = set()
+            local_ballot: set[str] = set()
+            for child in node.children:
+                _visit(child, local_32, local_ballot)
+            return
+
+        if node.type == "compound_statement":
+            scoped_32 = set(vars_32bit)
+            scoped_ballot = set(ballot_vars)
+            for child in node.children:
+                _visit(child, scoped_32, scoped_ballot)
+            return
+
+        if node.type == "gnu_asm_expression":
+            asm_txt = _text(node)
+            if not _is_amdgpu_inline_asm(asm_txt):
+                line, col = line_index.from_ts_point(node.start_point)
+                _add_finding(
+                    findings,
+                    seen,
+                    line_index,
+                    rule_id="CF-PTX-001",
+                    severity="error",
+                    filename=filename,
+                    line=line,
+                    column=col,
+                    message="Inline PTX assembly block (`asm` / `__asm__`) is not portable to AMDGPU.",
+                    suggestion=_RULE_CATALOG["CF-PTX-001"]["help"],
+                    suppressed_lines=suppressed_lines,
+                    ignore_rules=ignore_rules,
+                    cuda_only_lines=cuda_only_lines,
+                )
+            for child in node.children:
+                if child.type == "string_literal":
+                    txt = _text(child)
+                    m = _WMMA_PTX_RE.search(txt)
+                    if m:
+                        s_line, s_col = line_index.from_ts_point(child.start_point)
+                        _add_finding(
+                            findings,
+                            seen,
+                            line_index,
+                            rule_id="CF-WMMA-001",
+                            severity="error",
+                            filename=filename,
+                            line=s_line,
+                            column=s_col,
+                            message=f"PTX Tensor Core instruction `{m.group(0)}` requires rocWMMA or MFMA.",
+                            suggestion=_RULE_CATALOG["CF-WMMA-001"]["help"],
+                            suppressed_lines=suppressed_lines,
+                            ignore_rules=ignore_rules,
+                            cuda_only_lines=cuda_only_lines,
+                        )
+            return
+
+        if node.type == "declaration":
+            declared = _extract_decl_var_names(node)
+            is_32 = _is_32bit_decl(node)
+            if is_32:
+                vars_32bit.update(declared)
+            else:
+                vars_32bit.difference_update(declared)
+
+            for child in node.children:
+                if child.type == "init_declarator":
+                    sub_ids = [c for c in child.children if c.type == "identifier"]
+                    var_name = _text(sub_ids[0]) if sub_ids else ""
+                    rhs_txt = _text(child)
+                    eq_idx = rhs_txt.find("=")
+                    rhs_only = rhs_txt[eq_idx + 1 :].strip() if eq_idx != -1 else ""
+                    if rhs_only and _is_ballot_rhs(rhs_only):
+                        if var_name:
+                            ballot_vars.add(var_name)
+                        if is_32:
+                            line, col = line_index.from_ts_point(node.start_point)
+                            _add_finding(
+                                findings,
+                                seen,
+                                line_index,
+                                rule_id="CF-W64-003",
+                                severity="error",
+                                filename=filename,
+                                line=line,
+                                column=col,
+                                message=(
+                                    "32-bit integer stores `__ballot` / `__ballot_sync` / "
+                                    "`__activemask` result (truncates lanes 32-63 on Wave64)."
+                                ),
+                                suggestion=_RULE_CATALOG["CF-W64-003"]["help"],
+                                suppressed_lines=suppressed_lines,
+                                ignore_rules=ignore_rules,
+                                cuda_only_lines=cuda_only_lines,
+                            )
+                    elif var_name in ballot_vars:
+                        ballot_vars.discard(var_name)
+
+        if node.type == "assignment_expression":
+            children = [c for c in node.children if c.type != "comment"]
+            if len(children) >= 3 and children[0].type == "identifier":
+                lhs = _text(children[0])
+                rhs = _text(children[-1])
+                if _is_ballot_rhs(rhs):
+                    ballot_vars.add(lhs)
+                    if lhs in vars_32bit:
+                        line, col = line_index.from_ts_point(node.start_point)
+                        _add_finding(
+                            findings,
+                            seen,
+                            line_index,
+                            rule_id="CF-W64-003",
+                            severity="error",
+                            filename=filename,
+                            line=line,
+                            column=col,
+                            message=(
+                                f"32-bit variable `{lhs}` stores `__ballot` / `__ballot_sync` / "
+                                "`__activemask` result (truncates lanes 32-63 on Wave64)."
+                            ),
+                            suggestion=_RULE_CATALOG["CF-W64-003"]["help"],
+                            suppressed_lines=suppressed_lines,
+                            ignore_rules=ignore_rules,
+                            cuda_only_lines=cuda_only_lines,
+                        )
+                else:
+                    ballot_vars.discard(lhs)
+
+        if node.type == "for_statement" and _for_starts_at_16_halving(node) and _contains_shfl(node):
+            line, col = line_index.from_ts_point(node.start_point)
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-W64-004",
+                severity="error",
+                filename=filename,
+                line=line,
+                column=col,
+                message="Warp-shuffle reduction loop starts at `offset = 16` (misses stride 32 on Wave64).",
+                suggestion=_RULE_CATALOG["CF-W64-004"]["help"],
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
+        if node.type == "call_expression":
+            fn_name = ""
+            arg_list_node = None
+            for child in node.children:
+                if child.type == "identifier" and not fn_name:
+                    fn_name = _text(child)
+                elif child.type == "argument_list":
+                    arg_list_node = child
+
+            if fn_name == "__launch_bounds__" and arg_list_node is not None:
+                args = [
+                    c for c in arg_list_node.children
+                    if c.type not in ("(", ")", ",", "comment")
+                ]
+                if len(args) >= 2:
+                    line, col = line_index.from_ts_point(node.start_point)
+                    _add_finding(
+                        findings,
+                        seen,
+                        line_index,
+                        rule_id="CF-ATTR-001",
+                        severity="warning",
+                        filename=filename,
+                        line=line,
+                        column=col,
+                        message=(
+                            "`__launch_bounds__(maxThreads, minBlocks)` 2nd argument means "
+                            "minWavesPerEU on AMD HIP (not minBlocksPerSM)."
+                        ),
+                        suggestion=_RULE_CATALOG["CF-ATTR-001"]["help"],
+                        suppressed_lines=suppressed_lines,
+                        ignore_rules=ignore_rules,
+                        cuda_only_lines=cuda_only_lines,
+                    )
+            elif arg_list_node is not None and re.fullmatch(_WARP_SYNC_FN, fn_name):
+                args = [
+                    c for c in arg_list_node.children
+                    if c.type not in ("(", ")", ",", "comment")
+                ]
+                if args:
+                    first_arg = args[0]
+                    first_txt = _text(first_arg).strip()
+                    if re.fullmatch(_MASK_32_EXPR, first_txt):
+                        line, col = line_index.from_ts_point(first_arg.start_point)
+                        _add_finding(
+                            findings,
+                            seen,
+                            line_index,
+                            rule_id="CF-W64-002",
+                            severity="error",
+                            filename=filename,
+                            line=line,
+                            column=col,
+                            message=(
+                                f"32-bit active mask `{first_txt}` in `{fn_name}` "
+                                "excludes lanes 32-63 on Wave64."
+                            ),
+                            suggestion=_RULE_CATALOG["CF-W64-002"]["help"],
+                            suppressed_lines=suppressed_lines,
+                            ignore_rules=ignore_rules,
+                            cuda_only_lines=cuda_only_lines,
+                        )
+            elif fn_name in ("__popc", "__ffs", "__clz", "__brev") and arg_list_node is not None:
+                args = [
+                    c for c in arg_list_node.children
+                    if c.type not in ("(", ")", ",", "comment")
+                ]
+                if args:
+                    arg_txt = _text(args[0]).strip()
+                    if (
+                        arg_txt in ballot_vars
+                        or re.search(r"\b(?:__ballot(?:_sync)?|__activemask)\s*\(", arg_txt)
+                    ):
+                        line, col = line_index.from_ts_point(node.start_point)
+                        _add_finding(
+                            findings,
+                            seen,
+                            line_index,
+                            rule_id="CF-W64-005",
+                            severity="error",
+                            filename=filename,
+                            line=line,
+                            column=col,
+                            message=(
+                                f"32-bit intrinsic `{fn_name}` applied to 64-bit warp ballot/activemask "
+                                "truncates lanes 32-63 on Wave64."
+                            ),
+                            suggestion=_RULE_CATALOG["CF-W64-005"]["help"],
+                            suppressed_lines=suppressed_lines,
+                            ignore_rules=ignore_rules,
+                            cuda_only_lines=cuda_only_lines,
+                        )
+
+        for child in node.children:
+            _visit(child, vars_32bit, ballot_vars)
+
+    _visit(tree.root_node, set(), set())
+
+
+def _run_regex_audit(
+    source: str,
+    filename: str,
+    line_index: _LineIndex,
+    findings: list[AuditFinding],
+    seen: set[tuple[str, int, int]],
+    *,
+    target: TargetArch,
+    suppressed_lines: dict[int, set[str] | None],
+    ignore_rules: frozenset[str],
+    cuda_only_lines: set[int],
+    parsed_tree: tuple[bytes, Any] | None = None,
+) -> None:
+    """Run deterministic regex checks on comment/string-masked source."""
+    if _is_build_file(filename):
+        build_clean = _mask_hash_comments(source)
+        for _tag, pattern, msg, suggestion in _NVCC_FLAG_RULES:
+            m = pattern.search(build_clean)
+            if m:
+                line, col = line_index.from_char_offset(m.start())
+                _add_finding(
+                    findings,
+                    seen,
+                    line_index,
+                    rule_id="CF-LIB-001",
+                    severity="warning",
+                    filename=filename,
+                    line=line,
+                    column=col,
+                    message=msg,
+                    suggestion=suggestion,
+                    suppressed_lines=suppressed_lines,
+                    ignore_rules=ignore_rules,
+                    cuda_only_lines=cuda_only_lines,
+                )
+        for _tag, sev, pattern, msg, suggestion in _LIB_RULES:
+            m = pattern.search(build_clean)
+            if m:
+                line, col = line_index.from_char_offset(m.start())
+                _add_finding(
+                    findings,
+                    seen,
+                    line_index,
+                    rule_id="CF-LIB-001",
+                    severity=sev,
+                    filename=filename,
+                    line=line,
+                    column=col,
+                    message=msg,
+                    suggestion=suggestion,
+                    suppressed_lines=suppressed_lines,
+                    ignore_rules=ignore_rules,
+                    cuda_only_lines=cuda_only_lines,
+                )
+        return
+
+    code_only = _strip_cpp_comments_and_strings(source)
+    comments_masked = _mask_cpp_comments_only(source)
+    device_lines = _find_device_scope_lines(source, code_only, parsed_tree=parsed_tree)
+    code_lines = code_only.split("\n")
+
+    # CF-W64-001: Hardcoded warp size 32 / lane math (bit-math requires GPU warp/thread idents)
+    for pattern, msg, suggestion, needs_device in _W64_001_PATTERNS:
+        for m in pattern.finditer(code_only):
+            offset = m.start("op") if "op" in m.groupdict() else m.start()
+            line, col = line_index.from_char_offset(offset)
+            if needs_device:
+                line_txt = code_lines[line - 1] if 0 <= line - 1 < len(code_lines) else ""
+                if _WARP_SIZE_GUARD_RE.search(line_txt):
+                    continue
+                if "shared" in msg.lower():
+                    if line not in device_lines and not _GPU_IDENT_RE.search(line_txt):
+                        continue
+                elif not _GPU_IDENT_RE.search(line_txt):
+                    continue
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-W64-001",
+                severity="error",
+                filename=filename,
+                line=line,
+                column=col,
+                message=msg,
+                suggestion=suggestion,
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
+    # CF-W64-002: 32-bit mask (0xffffffff, ~0u, UINT_MAX) in warp sync primitives
+    for m in _W64_002_CALL_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start("mask"))
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-W64-002",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message=f"32-bit active mask `{m.group('mask').strip()}` in warp primitive excludes lanes 32-63 on Wave64.",
+            suggestion=_RULE_CATALOG["CF-W64-002"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+    for m in _W64_002_ACTIVEMASK_RE.finditer(code_only):
+        grp = "mask1" if m.group("mask1") else "mask2"
+        line, col = line_index.from_char_offset(m.start(grp))
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-W64-002",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message=f"32-bit mask `{m.group(grp).strip()}` applied to `__activemask()` truncates Wave64 lanes.",
+            suggestion=_RULE_CATALOG["CF-W64-002"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-W64-003: 32-bit declaration / cast storing __ballot / __ballot_sync / __activemask
+    for m in _W64_003_DECL_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-W64-003" and f.line == line for f in findings):
+            continue
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-W64-003",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message=(
+                f"32-bit type `{m.group('decl')}` stores `__ballot` / `__ballot_sync` / "
+                "`__activemask` result (truncates lanes 32-63 on Wave64)."
+            ),
+            suggestion=_RULE_CATALOG["CF-W64-003"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+    for m in _W64_003_CAST_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-W64-003" and f.line == line for f in findings):
+            continue
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-W64-003",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message=(
+                "32-bit cast on `__ballot` / `__ballot_sync` / `__activemask` truncates "
+                "lanes 32-63 on Wave64."
+            ),
+            suggestion=_RULE_CATALOG["CF-W64-003"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-W64-004: Reduction loop starting at offset = 16
+    for m in _W64_004_LOOP_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-W64-004" and f.line == line for f in findings):
+            continue
+        tail = code_only[m.end() :]
+        body_snippet = tail[:300]
+        brace_idx = tail.find("{")
+        semi_idx = tail.find(";")
+        if brace_idx != -1 and (semi_idx == -1 or brace_idx < semi_idx):
+            depth = 0
+            for idx, ch in enumerate(tail[brace_idx:], start=brace_idx):
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        body_snippet = tail[brace_idx : idx + 1]
+                        break
+        elif semi_idx != -1:
+            body_snippet = tail[: semi_idx + 1]
+        if _SHFL_CALL_RE.search(body_snippet):
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-W64-004",
+                severity="error",
+                filename=filename,
+                line=line,
+                column=col,
+                message="Warp-shuffle reduction loop starts at `offset = 16` (misses stride 32 on Wave64).",
+                suggestion=_RULE_CATALOG["CF-W64-004"]["help"],
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
+    unrolled_16 = _UNROLLED_SHFL_16_RE.search(code_only)
+    if unrolled_16 is not None and not _UNROLLED_SHFL_32_RE.search(code_only):
+        line, col = line_index.from_char_offset(unrolled_16.start())
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-W64-004",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message="Unrolled warp-shuffle reduction starts at offset 16 without stride 32 for Wave64.",
+            suggestion=_RULE_CATALOG["CF-W64-004"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-W64-005: 32-bit bit-intrinsics on ballot/activemask values (regex fallback)
+    for m in _INTRINSIC_32_NESTED_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-W64-005" and f.line == line for f in findings):
+            continue
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-W64-005",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message=(
+                f"32-bit intrinsic `{m.group('fn')}` applied to 64-bit warp ballot/activemask "
+                "truncates lanes 32-63 on Wave64."
+            ),
+            suggestion=_RULE_CATALOG["CF-W64-005"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+    ballot_vars_regex = {m.group("var") for m in _BALLOT_VAR_ASSIGN_RE.finditer(code_only)}
+    if ballot_vars_regex:
+        for m in _INTRINSIC_32_RE.finditer(code_only):
+            arg_var = m.group("arg").strip()
+            if arg_var in ballot_vars_regex:
+                line, col = line_index.from_char_offset(m.start())
+                if any(f.rule_id == "CF-W64-005" and f.line == line for f in findings):
+                    continue
+                _add_finding(
+                    findings,
+                    seen,
+                    line_index,
+                    rule_id="CF-W64-005",
+                    severity="error",
+                    filename=filename,
+                    line=line,
+                    column=col,
+                    message=(
+                        f"32-bit intrinsic `{m.group('fn')}` applied to ballot variable `{arg_var}` "
+                        "truncates lanes 32-63 on Wave64."
+                    ),
+                    suggestion=_RULE_CATALOG["CF-W64-005"]["help"],
+                    suppressed_lines=suppressed_lines,
+                    ignore_rules=ignore_rules,
+                    cuda_only_lines=cuda_only_lines,
+                )
+
+    # CF-W64-006: 32-bit lane bit-shift (1 << lane / 1u << lane)
+    for m in _LANE_SHIFT_RE.finditer(code_only):
+        rhs = m.group("rhs")
+        if not _LANE_SHIFT_RHS_RE.search(rhs):
+            continue
+        prefix = code_only[max(0, m.start("lit") - 48) : m.start("lit")]
+        if _WIDE_SHIFT_CAST_RE.search(prefix):
+            continue
+        line, col = line_index.from_char_offset(m.start("lit"))
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-W64-006",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message=(
+                f"32-bit lane bit-shift `{m.group('lit')} << {rhs}` invokes undefined behavior "
+                "when lane >= 32 on Wave64."
+            ),
+            suggestion=_RULE_CATALOG["CF-W64-006"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-W64-007: Partial __syncwarp(mask)
+    for m in _SYNCWARP_RE.finditer(code_only):
+        args = _split_top_level_args(code_only, m.end() - 1)
+        if not args:
+            continue
+        raw_mask = args[0].strip()
+        while raw_mask.startswith("(") and raw_mask.endswith(")"):
+            raw_mask = raw_mask[1:-1].strip()
+        norm_mask = re.sub(r"\s+", "", raw_mask).lower()
+        if norm_mask and norm_mask not in _FULL_SYNCWARP_MASKS:
+            line, col = line_index.from_char_offset(m.start())
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-W64-007",
+                severity="warning",
+                filename=filename,
+                line=line,
+                column=col,
+                message=(
+                    f"Partial `__syncwarp({raw_mask})` mask has non-trivial divergence "
+                    "semantics on AMD SIMT wavefronts."
+                ),
+                suggestion=_RULE_CATALOG["CF-W64-007"]["help"],
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
+    # CF-CDNA-001: Hardware texture/surface calls (error on cdna, warning on all, skipped on rdna)
+    if target != "rdna":
+        cdna_sev: Severity = "error" if target == "cdna" else "warning"
+        for m in _CDNA_TEXTURE_RE.finditer(code_only):
+            line, col = line_index.from_char_offset(m.start())
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-CDNA-001",
+                severity=cdna_sev,
+                filename=filename,
+                line=line,
+                column=col,
+                message=(
+                    f"Hardware texture/image construct `{m.group(0)}` is unsupported on "
+                    "AMD CDNA GPUs (`__HIP_NO_IMAGE_SUPPORT == 1`)."
+                ),
+                suggestion=_RULE_CATALOG["CF-CDNA-001"]["help"],
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
+    # Precompute inline asm(...) spans so PTX mnemonic tokens inside plain C++ strings are ignored
+    asm_spans: list[tuple[int, int]] = []
+    for _am in _ASM_RE.finditer(code_only):
+        _open_idx = _am.end() - 1
+        if _open_idx < len(code_only) and code_only[_open_idx] == "(":
+            _depth = 0
+            for _idx in range(_open_idx, len(code_only)):
+                _ch = code_only[_idx]
+                if _ch == "(":
+                    _depth += 1
+                elif _ch == ")":
+                    _depth -= 1
+                    if _depth == 0:
+                        asm_spans.append((_am.start(), _idx + 1))
+                        break
+
+    def _in_asm_span(pos: int) -> bool:
+        return any(start <= pos < end for start, end in asm_spans)
+
+    # CF-ARCH-001: NVIDIA-only async copy / TMA / Hopper primitives
+    for m in _ARCH_ASYNC_TMA_RE.finditer(comments_masked):
+        matched = m.group(0)
+        if (
+            matched.startswith("cp.async")
+            and code_only[m.start() : m.end()] != matched
+            and not _in_asm_span(m.start())
+        ):
+            continue
+        line, col = line_index.from_char_offset(m.start())
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-ARCH-001",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message=(
+                f"NVIDIA-only async copy / Hopper TMA primitive `{m.group(0)}` "
+                "has no direct AMD HIP equivalent."
+            ),
+            suggestion=_RULE_CATALOG["CF-ARCH-001"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-FP8-001: <cuda_fp8.h> / __nv_fp8_*
+    for pat, scan_text in (
+        (_FP8_INCLUDE_RE, comments_masked),
+        (_FP8_SYM_RE, code_only),
+    ):
+        for m in pat.finditer(scan_text):
+            line, col = line_index.from_char_offset(m.start())
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-FP8-001",
+                severity="warning",
+                filename=filename,
+                line=line,
+                column=col,
+                message=(
+                    f"CUDA FP8 `{m.group(0).strip()}` differs from MI300X FNUZ FP8 "
+                    "(E4M3FN vs E4M3FNUZ NaN/bias encoding)."
+                ),
+                suggestion=_RULE_CATALOG["CF-FP8-001"]["help"],
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
+    # CF-ROCM-001: Deprecated __AMDGCN_WAVEFRONT_SIZE macro (skip explicit ROCm < 7 guards)
+    pre_rocm7_lines = _find_pre_rocm7_lines(source)
+    for m in _ROCM_WAVEFRONT_MACRO_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        if line in pre_rocm7_lines:
+            continue
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-ROCM-001",
+            severity="warning",
+            filename=filename,
+            line=line,
+            column=col,
+            message=(
+                f"Deprecated ROCm macro `{m.group(0)}` detected (deprecated in ROCm 7.x / 10.x+)."
+            ),
+            suggestion=_RULE_CATALOG["CF-ROCM-001"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-ATTR-001: __launch_bounds__(maxThreads, minBlocks) 2+ args
+    for m in _LAUNCH_BOUNDS_RE.finditer(code_only):
+        args = _split_top_level_args(code_only, m.end() - 1)
+        if args is not None and len(args) >= 2:
+            line, col = line_index.from_char_offset(m.start())
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-ATTR-001",
+                severity="warning",
+                filename=filename,
+                line=line,
+                column=col,
+                message=(
+                    "`__launch_bounds__(maxThreads, minBlocks)` 2nd argument means "
+                    "minWavesPerEU on AMD HIP (not minBlocksPerSM)."
+                ),
+                suggestion=_RULE_CATALOG["CF-ATTR-001"]["help"],
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
+    # CF-PTX-001: Inline PTX (asm / asm volatile / __asm__)
+    for m in _ASM_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-PTX-001" and f.line == line for f in findings):
+            continue
+        asm_args = _split_top_level_args(comments_masked, m.end() - 1)
+        asm_body = " ".join(asm_args) if asm_args else comments_masked[m.start() : m.start() + 240]
+        if _is_amdgpu_inline_asm(asm_body):
+            continue
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-PTX-001",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message="Inline PTX assembly block (`asm` / `__asm__`) is not portable to AMDGPU.",
+            suggestion=_RULE_CATALOG["CF-PTX-001"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-WMMA-001: Tensor Core nvcuda::wmma / mma.h / mma.sync
+    for m in _WMMA_INCLUDE_RE.finditer(comments_masked):
+        line, col = line_index.from_char_offset(m.start())
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-WMMA-001",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message="CUDA Tensor Core header `<mma.h>` requires rocWMMA or MFMA on AMD GPUs.",
+            suggestion=_RULE_CATALOG["CF-WMMA-001"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+    for m in _WMMA_NS_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-WMMA-001",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message="NVIDIA Tensor Core `nvcuda::wmma` API requires rocWMMA or MFMA intrinsics.",
+            suggestion=_RULE_CATALOG["CF-WMMA-001"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+    for m in _WMMA_PTX_RE.finditer(comments_masked):
+        matched = m.group(0)
+        if code_only[m.start() : m.end()] != matched and not _in_asm_span(m.start()):
+            continue
+        line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-WMMA-001" and f.line == line for f in findings):
+            continue
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-WMMA-001",
+            severity="error",
+            filename=filename,
+            line=line,
+            column=col,
+            message=f"PTX Tensor Core instruction `{m.group(0)}` requires rocWMMA or MFMA.",
+            suggestion=_RULE_CATALOG["CF-WMMA-001"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-CG-001: Sub-warp cooperative_groups::tiled_partition<32|16>
+    for m in _CG_SUBWARP_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        _add_finding(
+            findings,
+            seen,
+            line_index,
+            rule_id="CF-CG-001",
+            severity="warning",
+            filename=filename,
+            line=line,
+            column=col,
+            message=f"Sub-warp `{m.group(0)}` assumes Wave32/sub-warp tile sizing.",
+            suggestion=_RULE_CATALOG["CF-CG-001"]["help"],
+            suppressed_lines=suppressed_lines,
+            ignore_rules=ignore_rules,
+            cuda_only_lines=cuda_only_lines,
+        )
+
+    # CF-LIB-001: Library migration notes (first non-suppressed occurrence per category per file)
+    hip_aliased_syms = {am.group(1) for am in _HIP_ALIAS_DEFINE_RE.finditer(comments_masked)}
+    for _tag, sev, pattern, msg, suggestion in _LIB_RULES:
+        for m in pattern.finditer(comments_masked):
+            matched_tok = m.group(0)
+            if (
+                not matched_tok.lstrip().startswith("#")
+                and code_only[m.start() : m.end()] != matched_tok
+            ):
+                continue
+            line, col = line_index.from_char_offset(m.start())
+            if (
+                matched_tok.strip() in hip_aliased_syms
+                or _HIP_ALIAS_DEFINE_RE.match(line_index.snippet_at(line))
+            ):
+                continue
+            if _is_suppressed("CF-LIB-001", line, suppressed_lines, ignore_rules, cuda_only_lines):
+                continue
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-LIB-001",
+                severity=sev,
+                filename=filename,
+                line=line,
+                column=col,
+                message=msg,
+                suggestion=suggestion,
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+            break
+
+    # CF-LIB-001: Unsupported nvcc flags (e.g. inline CLI snippets)
+    for _tag, pattern, msg, suggestion in _NVCC_FLAG_RULES:
+        for m in pattern.finditer(code_only):
+            line, col = line_index.from_char_offset(m.start())
+            if _is_suppressed("CF-LIB-001", line, suppressed_lines, ignore_rules, cuda_only_lines):
+                continue
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-LIB-001",
+                severity="warning",
+                filename=filename,
+                line=line,
+                column=col,
+                message=msg,
+                suggestion=suggestion,
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+            break
+
