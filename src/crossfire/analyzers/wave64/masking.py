@@ -209,9 +209,24 @@ _ROCM7_PLUS_EXPR_RE = re.compile(
     r"\bROCM_VERSION_MAJOR\s*>=\s*7\b|\bROCM_VERSION\s*>=\s*70000\b"
     r"|\bHIP_VERSION_MAJOR\s*>=\s*7\b|\bHIP_VERSION\s*>=\s*70000000\b"
 )
-_CUDA_ONLY_MACRO_RE = re.compile(r"\b(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\b")
+_CUDA_GUARD_NAMES = (
+    r"__CUDA_ARCH__|__CUDACC__|__CUDACC_VER_MAJOR__|__NVCC__|"
+    r"CUDART_VERSION|CUDA_VERSION|GGML_CUDA_ARCH|"
+    r"CP_ASYNC_AVAILABLE|TMA_AVAILABLE|CUDA_TENSOR_CORE_AVAILABLE|"
+    r"(?!AMD_|HIP_|ROCM_|CDNA_|RDNA_)[A-Za-z0-9_]*_MMA_AVAILABLE"
+)
+_CUDA_ONLY_MACRO_RE = re.compile(rf"\b(?:{_CUDA_GUARD_NAMES})\b")
 _CUDA_NEG_EXPR_RE = re.compile(
-    r"!\s*(?:defined\s*\(\s*(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\s*\)|(?:__CUDA_ARCH__|__CUDACC__|__NVCC__)\b)"
+    rf"!\s*(?:defined\s*\(\s*(?:{_CUDA_GUARD_NAMES})\s*\)|(?:{_CUDA_GUARD_NAMES})\b)"
+)
+_CUDA_POS_DEFINED_RE = re.compile(
+    rf"(?<![!\w])defined\s*\(\s*(?:{_CUDA_GUARD_NAMES})\s*\)"
+)
+_CUDA_LT_EXPR_RE = re.compile(
+    r"\b(?:__CUDA_ARCH__|CUDART_VERSION|CUDA_VERSION|GGML_CUDA_ARCH)\s*(?:<|<=)\s*(?:[1-9]\d*|[A-Za-z_]\w*)"
+)
+_CUDA_GE_EXPR_RE = re.compile(
+    r"\b(?:__CUDA_ARCH__|CUDART_VERSION|CUDA_VERSION|GGML_CUDA_ARCH)\s*(?:>=|>|==)\s*(?:[1-9]\d*|[A-Za-z_]\w*)"
 )
 _HIP_ALIAS_DEFINE_RE = re.compile(
     r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(?:hip|roc|miopen|rccl)\w*\b",
@@ -240,9 +255,24 @@ def _classify_pp_condition(directive: str, rest: str) -> str:
         return "other"
 
     # `#if` or `#elif`
-    if _HIP_NEG_EXPR_RE.search(clean):
+    has_or = "||" in clean
+    has_and = "&&" in clean
+    has_hip_neg = bool(_HIP_NEG_EXPR_RE.search(clean))
+    has_hip_pos = bool(_HIP_POS_MACRO_RE.search(clean)) and not (has_hip_neg and not has_or)
+    has_cuda = bool(_CUDA_ONLY_MACRO_RE.search(clean))
+    has_cuda_neg = bool(_CUDA_NEG_EXPR_RE.search(clean))
+    has_cuda_pos_def = bool(_CUDA_POS_DEFINED_RE.search(clean))
+    has_cuda_lt = bool(_CUDA_LT_EXPR_RE.search(clean))
+    has_cuda_ge = bool(_CUDA_GE_EXPR_RE.search(clean))
+
+    # Purely negated HIP guard (e.g. `#if !defined(GGML_USE_HIP) && ...`)
+    if has_hip_neg and not has_or:
         return "hip_neg"
-    if _CUDA_NEG_EXPR_RE.search(clean):
+    # `#if !defined(__CUDA_ARCH__)` or `#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ < 700`
+    if has_cuda_neg and not has_cuda_ge and not has_cuda_pos_def:
+        return "hip_pos"
+    # `#if __CUDA_ARCH__ < 700` (without `defined(__CUDA_ARCH__) &&`): evaluates 0 < 700 -> true on HIP
+    if has_cuda_lt and not has_cuda_pos_def and not has_cuda_ge:
         return "hip_pos"
     if _CDNA_NEG_EXPR_RE.search(clean) and not _HIP_POS_MACRO_RE.search(clean):
         return "cdna_neg"
@@ -250,13 +280,19 @@ def _classify_pp_condition(directive: str, rest: str) -> str:
         return "cdna_neg"
     if _WAVE64_ONLY_EXPR_RE.search(clean):
         return "cdna_pos"
-    has_hip = bool(_HIP_POS_MACRO_RE.search(clean))
-    has_cuda = bool(_CUDA_ONLY_MACRO_RE.search(clean))
-    if has_hip and not has_cuda:
+    if has_hip_pos and has_cuda:
+        # `defined(GGML_USE_HIP) || __CUDA_ARCH__ >= 700` is true on HIP
+        if has_or and not has_and:
+            return "hip_pos"
+        # `defined(__HIP_PLATFORM_AMD__) && __CUDA_ARCH__ >= 700` is false on HIP
+        if has_and and not has_or:
+            return "cuda_only"
+        return "other"
+    if has_hip_pos and not has_cuda:
         return "hip_pos"
     if _CDNA_POS_MACRO_RE.search(clean) and not has_cuda:
         return "cdna_pos"
-    if has_cuda and not has_hip:
+    if has_cuda and not has_hip_pos:
         return "cuda_only"
     return "other"
 

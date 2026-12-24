@@ -2,7 +2,7 @@
 1. Failure-mode repair memory & negative-example feedback in TranslationMemory
 2. Adaptive repair-loop oscillation detection & early termination
 3. Per-rule & diagnostic-targeted ROCm reference prompting in debug_node
-4. Deterministic pre-compile Wave64 static check gate before hipcc
+4. Non-blocking advisory pre-compile Wave64 static check before hipcc
 5. Automated CI evals workflow structure
 """
 from __future__ import annotations
@@ -197,20 +197,21 @@ class TestAdaptiveOscillationTermination:
         assert should_continue_after_diff(state) == "__end__"
 
 
-class TestDeterministicPreCompileStaticGate:
-    """Verify pre-compile Wave64 static check catches error hazards before hipcc."""
+class TestAdvisoryPreCompileStaticCheck:
+    """Verify pre-compile Wave64 static check is advisory and never blocks hipcc."""
 
-    def test_static_check_detects_wave64_error_and_passes_clean_hip(self) -> None:
+    def test_static_check_emits_advisory_hints_and_passes_clean_hip(self) -> None:
         bad_hip = (
             "#include <hip/hip_runtime.h>\n"
             "__device__ unsigned int bad(int pred) {\n"
             "    return __ballot_sync(0xFFFFFFFF, pred);\n"
             "}\n"
         )
-        err_text, diags = _run_post_translate_static_check(bad_hip, filename="bad.hip")
-        assert err_text
-        assert len(diags) >= 1
-        assert any("CF-W64-" in d["message"] for d in diags)
+        advisory_text, advisories = _run_post_translate_static_check(bad_hip, filename="bad.hip")
+        assert advisory_text
+        assert len(advisories) >= 1
+        assert all(d["severity"] == "warning" for d in advisories)
+        assert any("CF-W64-" in d["message"] for d in advisories)
 
         clean_hip = (
             "#include <hip/hip_runtime.h>\n"
@@ -223,19 +224,19 @@ class TestDeterministicPreCompileStaticGate:
         assert clean_diags == []
 
     @pytest.mark.asyncio
-    async def test_compile_node_skips_hipcc_on_blocking_wave64_error(
+    async def test_compile_node_never_blocks_hipcc_on_static_advisory(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         hipcc_called = False
 
-        async def fail_if_called(self, *a, **kw):
+        async def mock_compile(self, *a, **kw):
             nonlocal hipcc_called
             hipcc_called = True
             return CompileResult(success=True, binary_path="/tmp/bin")
 
-        monkeypatch.setattr("crossfire.sandbox.compiler.SandboxClient.compile", fail_if_called)
+        monkeypatch.setattr("crossfire.sandbox.compiler.SandboxClient.compile", mock_compile)
 
-        state = initial_state("static-gate-1", "cuda", filename="warp.cu")
+        state = initial_state("static-advisory-1", "cuda", filename="warp.cu")
         state["iteration"] = 1
         state["translated_code"] = (
             "#include <hip/hip_runtime.h>\n"
@@ -245,11 +246,34 @@ class TestDeterministicPreCompileStaticGate:
         )
 
         out = await compile_node(state)
-        assert hipcc_called is False
-        assert out["compile_result"]["success"] is False
-        assert "PRE-COMPILE STATIC CHECK FAILED" in out["compile_result"]["errors"]
-        assert len(out["compiler_diagnostics"]) >= 1
-        assert len(out["history"]) == 1
+        assert hipcc_called is True
+        assert out["compile_result"]["success"] is True
+        assert len(out["static_advisories"]) >= 1
+        assert out["compiler_diagnostics"] == []
+        assert "history" not in out
+
+    @pytest.mark.asyncio
+    async def test_debug_node_includes_static_advisories_only_on_failure(self) -> None:
+        state = initial_state("static-advisory-debug-1", "cuda", filename="warp.cu")
+        state["iteration"] = 1
+        state["compile_result"] = {"success": True, "binary_path": "/tmp/bin"}
+        state["run_result"] = {"success": True, "outputs": {}}
+        state["diff_result"] = {"success": False, "max_abs_error": 1.0, "mse": 0.5, "threshold": 1e-5}
+        state["static_advisories"] = [
+            {
+                "file": "warp.hip",
+                "line": 3,
+                "column": 1,
+                "severity": "warning",
+                "message": "[CF-W64-002] 32-bit active mask -> Use 0xFFFFFFFFFFFFFFFFULL",
+            }
+        ]
+
+        out = await debug_node(state)
+        feedback = out["error_feedback"]
+        assert "OUTPUT MISMATCH" in feedback
+        assert "ADVISORY STATIC WAVE64/CDNA HINTS" in feedback
+        assert "CF-W64-002" in feedback
 
 
 class TestEvalsWorkflowConfig:

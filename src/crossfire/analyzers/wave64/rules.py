@@ -70,7 +70,10 @@ _RULE_CATALOG: dict[str, dict[str, str]] = {
             "Hardcoding warp size 32 (mask 31, modulo 32, shift >> 5, or / 32) "
             "breaks on AMD CDNA Wave64 GPUs where warpSize is 64."
         ),
-        "help": "Use `warpSize` dynamically instead of literal 32/31/5 in warp or lane math.",
+        "help": (
+            "Use `warpSize` dynamically instead of literal 32/31/5 for warp/lane math "
+            "(keep literal `32` for 32-bit word/bitset packing)."
+        ),
     },
     "CF-W64-002": {
         "name": "Narrow32BitWarpMask",
@@ -89,14 +92,14 @@ _RULE_CATALOG: dict[str, dict[str, str]] = {
         "short": "32-bit integer stores 64-bit warp ballot/activemask result",
         "full": (
             "Storing __ballot, __ballot_sync, or __activemask in a 32-bit integer "
-            "(uint32_t, unsigned int, unsigned) truncates lanes 32-63 on AMD Wave64."
+            "(int, int32_t, uint32_t, unsigned int, unsigned) truncates lanes 32-63 on AMD Wave64."
         ),
         "help": "Store the mask in `uint64_t` or `unsigned long long`.",
     },
     "CF-W64-004": {
         "name": "WarpShuffleReductionStartsAt16",
         "level": "error",
-        "short": "Warp-shuffle reduction starts at offset 16",
+        "short": "Warp-shuffle loop hardcodes Wave32 offset or < 32 bound",
         "full": (
             "A warp-shuffle reduction starting at offset 16 skips the stride-32 "
             "exchange on Wave64 GPUs, producing wrong sums across lanes 32-63."
@@ -121,7 +124,10 @@ _RULE_CATALOG: dict[str, dict[str, str]] = {
             "Shifting a 32-bit literal (`1`, `1u`, `1U`) by a lane or thread index "
             "is undefined behavior when lane >= 32 on AMD Wave64 GPUs."
         ),
-        "help": "Use a 64-bit literal (`1ULL << lane`) so lane shifts >= 32 remain valid.",
+        "help": (
+            "Use a 64-bit literal (`1ULL << lane`) for warp-lane masks so shifts >= 32 remain valid "
+            "(keep 32-bit `1u << (idx % 32)` only for 32-bit word/bitset packing)."
+        ),
     },
     "CF-W64-007": {
         "name": "PartialSyncwarpMask",

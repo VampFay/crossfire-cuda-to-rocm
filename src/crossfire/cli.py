@@ -148,6 +148,25 @@ def _retrieve_rag_context(cuda_source: str) -> str:
         return ""
 
 
+def _validate_explicit_client_credentials(client: Any, provider: str) -> None:
+    """Raise ValueError when an explicit remote provider client lacks credentials."""
+    if hasattr(client, "_resolve_api_key"):
+        if getattr(client, "requires_api_key", True) and not client._resolve_api_key():
+            raise ValueError(
+                f"API key for provider '{provider}' is not set. "
+                "Set it in your environment or .env."
+            )
+    elif type(client).__name__ == "FireworksClient":
+        from crossfire.config import settings
+
+        allow_stub = os.environ.get("ALLOW_STUB_FALLBACK", "").lower() == "true"
+        if not settings.fireworks_api_key and not allow_stub:
+            raise ValueError(
+                "API key for provider 'fireworks' is not set. "
+                "Set FIREWORKS_API_KEY in your environment or .env."
+            )
+
+
 async def _port_no_sandbox(
     cuda_source: str,
     filename: str,
@@ -157,6 +176,14 @@ async def _port_no_sandbox(
     prev_allow_stub = os.environ.get("ALLOW_STUB_SANDBOX")
     os.environ["ALLOW_STUB_SANDBOX"] = "true"
     try:
+        explicit_client = None
+        if provider != "auto":
+            from crossfire.models.registry import ProviderRegistry
+
+            # Validate provider credentials/config BEFORE initializing RAG/chromadb
+            explicit_client = ProviderRegistry().get_client(provider=provider)
+            _validate_explicit_client_credentials(explicit_client, provider)
+
         rag_context = _retrieve_rag_context(cuda_source)
         try:
             from crossfire.agents.nodes import _build_static_audit_guidance
@@ -171,11 +198,10 @@ async def _port_no_sandbox(
                 "Static audit guidance skipped in --no-sandbox mode: %s", exc
             )
 
-        if provider != "auto":
+        if explicit_client is not None:
             from crossfire.models.base import managed_client
-            from crossfire.models.registry import ProviderRegistry
 
-            async with managed_client(ProviderRegistry().get_client(provider=provider)) as client:
+            async with managed_client(explicit_client) as client:
                 response = await client.translate(cuda_source, rag_context=rag_context)
             return response.code, {
                 "provider": provider,
@@ -357,6 +383,9 @@ def _handle_port(args: argparse.Namespace) -> int:
             translated_code, summary = asyncio.run(
                 _port_no_sandbox(cuda_source, source_path.name, args.provider)
             )
+        except ValueError as exc:
+            sys.stderr.write(f"Configuration error porting {source_path}: {exc}\n")
+            return 2
         except Exception as exc:  # noqa: BLE001
             sys.stderr.write(f"Error porting {source_path}: {exc}\n")
             return 1
@@ -571,6 +600,21 @@ async def _run_verify(
     return payload, verified
 
 
+def _is_sandbox_unavailable_for_cli(errors: str | None) -> bool:
+    """Return True when verify/port failed because Docker or ROCm sandbox is unavailable."""
+    if not errors:
+        return False
+    from crossfire.agents.nodes import is_sandbox_unavailable_error
+
+    if is_sandbox_unavailable_error(errors):
+        return True
+    lowered = errors.lower()
+    return "docker" in lowered and any(
+        tok in lowered
+        for tok in ("not installed", "not running", "not found", "cannot connect", "daemon", "unavailable")
+    )
+
+
 def _handle_verify(args: argparse.Namespace) -> int:
     """Execute ``crossfire verify`` on a HIP file."""
     hip_path = Path(args.hip_file)
@@ -588,7 +632,12 @@ def _handle_verify(args: argparse.Namespace) -> int:
         f"[{payload['verification_level']}] {payload['verification_summary']}\n"
     )
     sys.stdout.write(json.dumps(payload, indent=2) + "\n")
-    return 0 if verified else 1
+    if verified:
+        return 0
+    compile_errors = (payload.get("compile") or {}).get("errors")
+    if _is_sandbox_unavailable_for_cli(compile_errors):
+        return 3
+    return 1
 
 
 def _handle_serve(args: argparse.Namespace) -> int:

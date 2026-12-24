@@ -58,7 +58,7 @@ def test_cli_version_flag(capsys):
 def test_cli_version_subprocess():
     """python -m app.cli --version prints crossfire-rocm <version> cleanly."""
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO_ROOT / "backend")
+    env["PYTHONPATH"] = str(REPO_ROOT / "src")
     proc = subprocess.run(
         [sys.executable, "-m", "crossfire.cli", "--version"],
         capture_output=True,

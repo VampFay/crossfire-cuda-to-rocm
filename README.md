@@ -10,7 +10,7 @@
 
 Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 static auditor** (ready for CI use, with SARIF 2.1.0 output and a GitHub Action), a **provider-agnostic LLM repair agent** (Beta, pending live MI300X ROCm CI validation; Anthropic Claude, Ollama, vLLM, Fireworks, OpenAI, Gemini, OpenRouter), and an **ephemeral Docker ROCm compile-run-diff sandbox** (Beta, pending live ROCm hardware CI).
 
-> **Proof of Value (Zero GPU):** Across 5 flagship public CUDA repositories (`vllm`, `llama.cpp`, `faiss`, `cutlass`, `flash-attention` — 1,398 files, 444,078 LOC), `crossfire audit --target cdna` flags **1,153 AMD CDNA / Wave64 hazards in 31.74s**. See the [one-command proof-of-value table](benchmarks/BENCHMARKS.md#0-one-command-proof-of-value-5-flagship-cuda-repos).
+> **Proof of Value (Zero GPU):** Across 5 flagship public CUDA repositories (`vllm`, `llama.cpp`, `faiss`, `cutlass`, `flash-attention` — 1,398 files, 444,078 LOC), `crossfire audit --target cdna` flags **1,153 static findings in 31.74s** (unverified automated rule hits; see precision notes below). See the [one-command proof-of-value table](benchmarks/BENCHMARKS.md#0-one-command-proof-of-value-5-flagship-cuda-repos).
 
 ## Maturity & Component Status
 
@@ -29,7 +29,7 @@ See the full reproducible report in [benchmarks/BENCHMARKS.md](https://github.co
 | Benchmark Suite | Scope | Verified Result |
 |---|---|---|
 | **Labeled Ground-Truth Accuracy Corpus** (`run_accuracy_benchmark.py`) | 48 self-contained CUDA/C++ cases (33 positive, 15 negative controls) across all 16 rules (`cdna` & `rdna`) | **Precision `1.0000`**, **Recall `1.0000`**, **F1 `1.0000`**, **FPR `0.0000`** (`34 TP`, `0 FP`, `0 FN`, `734 TN`) |
-| **50-Finding Manual OSS Precision Audit** (`vllm`, `faiss`, `cutlass`, `flash-attn`, `bitsandbytes`) | 50 sampled `--target cdna` findings (10/repo) checked against surrounding `#if` guards | **42/50 TP (`84.0%`)** initial -> **50/50 TP (`100.0%`)** after `BNB_HIP`/`USE_AMD_ROCM`/`__GFX9__`/`ROCM_VERSION` fixes |
+| **50-Finding Manual OSS Precision Audit** (`vllm`, `faiss`, `cutlass`, `flash-attn`, `bitsandbytes`) | 50 sampled `--target cdna` findings (10/repo) checked against surrounding `#if` guards | **42/50 TP (`84.0%`)** initial -> **50/50 TP (`100.0%` in-sample post-fix precision)** after `BNB_HIP`/`USE_AMD_ROCM`/`__GFX9__`/`ROCM_VERSION` fixes (out-of-sample audit pending) |
 | **Head-to-Head vs `rocm-check` `0.2.1`** (`run_competitor_benchmark.py`) | Same 48-case kernel/build corpus (33 pos, 15 neg) | Hazard-specific recall: **Crossfire `33/33` (`100%`, `0/15` FPR)** vs **`rocm-check` `1/33` (`3.0%`)** (`14/15` `any_finding` FPR) |
 | **10-Repo OSS CUDA Sweep** (`run_oss_benchmark.py`) | `llama.cpp`, `flash-attention`, `bitsandbytes`, `faiss`, `vllm`, `xformers`, `pytorch/vision`, `cutlass`, `cupy`, `whisper.cpp` (**1,785 files**, **520,544 LOC**) | **1,306 findings** (`--target cdna`, `41.03s`) / **748 findings** (`--target rdna`, `39.33s`) |
 | **ROCm `hipcc` CI Compilation** ([`hipcc_compile_results.json`](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/benchmarks/hipcc_compile_results.json)) | 23 samples in `samples/cuda/` compiled with ROCm 7.2.4 `hipcc` (`gfx942` & `gfx1100`) | **17/23 compiled** on both `gfx942` & `gfx1100` (`4/23` missing optional lib, `2/23` `hipcc` errors — **2/2 `gfx942` errors caught statically**) |
