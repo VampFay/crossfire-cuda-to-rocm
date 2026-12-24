@@ -111,7 +111,7 @@ def format_sarif(findings: list[AuditFinding]) -> str:
     try:
         from crossfire import __version__ as _driver_version
     except ImportError:
-        _driver_version = "1.0.1"
+        _driver_version = "1.0.2"
 
     sarif = {
         "$schema": _SARIF_SCHEMA,
