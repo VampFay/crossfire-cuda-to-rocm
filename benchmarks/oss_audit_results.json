@@ -1,36 +1,36 @@
 {
-  "generated_at": "2026-12-18T16:02:11.815060+00:00",
+  "generated_at": "2026-12-24T11:01:17.383602+00:00",
   "repo_count": 10,
   "totals": {
-    "files_scanned": 1785,
-    "total_loc": 520544,
-    "cdna_scan_time_seconds": 41.034,
-    "rdna_scan_time_seconds": 39.325,
-    "cdna_total_findings": 1306,
-    "rdna_total_findings": 748,
+    "files_scanned": 1792,
+    "total_loc": 522021,
+    "cdna_scan_time_seconds": 24.236,
+    "rdna_scan_time_seconds": 24.898,
+    "cdna_total_findings": 1159,
+    "rdna_total_findings": 594,
     "cdna_by_rule": {
-      "CF-PTX-001": 392,
-      "CF-W64-001": 348,
-      "CF-ATTR-001": 118,
-      "CF-W64-002": 112,
-      "CF-ARCH-001": 104,
-      "CF-WMMA-001": 67,
-      "CF-W64-004": 42,
-      "CF-FP8-001": 34,
-      "CF-LIB-001": 30,
+      "CF-W64-001": 355,
+      "CF-PTX-001": 305,
+      "CF-ATTR-001": 121,
+      "CF-W64-002": 107,
+      "CF-ARCH-001": 90,
+      "CF-W64-004": 46,
+      "CF-LIB-001": 31,
+      "CF-FP8-001": 30,
       "CF-W64-005": 25,
       "CF-W64-003": 22,
+      "CF-WMMA-001": 15,
       "CF-W64-006": 9,
       "CF-W64-007": 2,
       "CF-CG-001": 1
     },
     "rdna_by_rule": {
-      "CF-PTX-001": 392,
-      "CF-ATTR-001": 118,
-      "CF-ARCH-001": 104,
-      "CF-WMMA-001": 67,
-      "CF-FP8-001": 34,
-      "CF-LIB-001": 30,
+      "CF-PTX-001": 303,
+      "CF-ATTR-001": 122,
+      "CF-ARCH-001": 90,
+      "CF-LIB-001": 31,
+      "CF-FP8-001": 30,
+      "CF-WMMA-001": 15,
       "CF-W64-007": 2,
       "CF-CG-001": 1
     }
@@ -40,25 +40,22 @@
       "slug": "llama-cpp",
       "repo": "ggml-org/llama.cpp",
       "repo_url": "https://github.com/ggml-org/llama.cpp",
-      "commit_sha": "cecd4219456a60216d48268de6c8404e3834840c",
+      "commit_sha": "0e0a8c2e4f414ba22a5ce609c2d89dd62c0e7976",
       "directory_scanned": "ggml/src/ggml-cuda",
-      "files_scanned": 346,
-      "total_loc": 62066,
+      "files_scanned": 351,
+      "total_loc": 63034,
       "cdna": {
-        "scan_time_seconds": 4.902,
-        "total_findings": 130,
+        "scan_time_seconds": 2.634,
+        "total_findings": 61,
         "by_rule": {
-          "CF-PTX-001": 42,
-          "CF-ATTR-001": 28,
-          "CF-WMMA-001": 26,
-          "CF-W64-001": 13,
-          "CF-LIB-001": 11,
-          "CF-ARCH-001": 7,
-          "CF-FP8-001": 3
+          "CF-ATTR-001": 34,
+          "CF-W64-001": 14,
+          "CF-LIB-001": 12,
+          "CF-FP8-001": 1
         },
         "by_severity": {
-          "error": 88,
-          "warning": 38,
+          "warning": 43,
+          "error": 14,
           "info": 4
         },
         "samples": [
@@ -71,52 +68,28 @@
             "snippet": "if (NCCL_FOUND)"
           },
           {
-            "file": "common-float.cuh",
-            "line": 118,
-            "column": 11,
-            "rule_id": "CF-FP8-001",
-            "severity": "warning",
-            "snippet": "const __nv_fp8_e4m3 xf(x);"
-          },
-          {
             "file": "common.cuh",
-            "line": 39,
+            "line": 44,
             "column": 1,
             "rule_id": "CF-W64-001",
             "severity": "error",
             "snippet": "#define WARP_SIZE 32"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 29,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
-          },
-          {
-            "file": "cp-async.cuh",
-            "line": 29,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
-          },
-          {
             "file": "fattn-common.cuh",
-            "line": 547,
+            "line": 551,
             "column": 1,
             "rule_id": "CF-ATTR-001",
             "severity": "warning",
             "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "mma.cuh",
-            "line": 1082,
-            "column": 13,
-            "rule_id": "CF-WMMA-001",
-            "severity": "error",
-            "snippet": "asm(\"mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\""
+            "file": "vendors/hip.h",
+            "line": 257,
+            "column": 24,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "typedef __hip_fp8_e4m3 __nv_fp8_e4m3;"
           },
           {
             "file": "CMakeLists.txt",
@@ -136,68 +109,88 @@
           },
           {
             "file": "common-context.cuh",
-            "line": 258,
+            "line": 260,
             "column": 84,
             "rule_id": "CF-LIB-001",
             "severity": "warning",
             "snippet": "CUBLAS_CHECK(cublasSetMathMode(cublas_handles[device][curr_stream_no], CUBLAS_TF32_TENSOR_OP_MATH));"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 32,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
+            "file": "dequantize.cuh",
+            "line": 179,
+            "column": 28,
+            "rule_id": "CF-W64-001",
             "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+            "snippet": "const int64_t n   = tid/32;"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 32,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
+            "file": "dequantize.cuh",
+            "line": 298,
+            "column": 28,
+            "rule_id": "CF-W64-001",
             "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+            "snippet": "const int64_t ip  = tid/32;   // ip is 0 or 1"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 35,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+            "file": "fattn-common.cuh",
+            "line": 635,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 35,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+            "file": "fattn-mma-f16.cuh",
+            "line": 1922,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_mma_get_nthreads(DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_mma_get_occupancy(DKQ, DV, ncols1*ncols2))"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 40,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
+            "file": "fattn-tile.cuh",
+            "line": 774,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_tile_get_nthreads(type_K, type_V, DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_tile_get_occupancy(type_K, type_V, DKQ, DV, ncols1*"
+          },
+          {
+            "file": "fattn-tile.cuh",
+            "line": 870,
+            "column": 5,
+            "rule_id": "CF-W64-001",
             "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+            "snippet": "constexpr int warp_size = 32;"
+          },
+          {
+            "file": "fattn-tile.cuh",
+            "line": 1190,
+            "column": 5,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "const int warp_size = 32;"
+          },
+          {
+            "file": "fattn-vec.cuh",
+            "line": 24,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_vec_get_nthreads_device(), 1)"
           }
         ]
       },
       "rdna": {
-        "scan_time_seconds": 7.444,
-        "total_findings": 117,
+        "scan_time_seconds": 3.573,
+        "total_findings": 47,
         "by_rule": {
-          "CF-PTX-001": 42,
-          "CF-ATTR-001": 28,
-          "CF-WMMA-001": 26,
-          "CF-LIB-001": 11,
-          "CF-ARCH-001": 7,
-          "CF-FP8-001": 3
+          "CF-ATTR-001": 34,
+          "CF-LIB-001": 12,
+          "CF-FP8-001": 1
         },
         "by_severity": {
-          "error": 75,
-          "warning": 38,
+          "warning": 43,
           "info": 4
         },
         "samples": [
@@ -210,44 +203,20 @@
             "snippet": "if (NCCL_FOUND)"
           },
           {
-            "file": "common-float.cuh",
-            "line": 118,
-            "column": 11,
-            "rule_id": "CF-FP8-001",
-            "severity": "warning",
-            "snippet": "const __nv_fp8_e4m3 xf(x);"
-          },
-          {
-            "file": "cp-async.cuh",
-            "line": 29,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
-          },
-          {
-            "file": "cp-async.cuh",
-            "line": 29,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
-          },
-          {
             "file": "fattn-common.cuh",
-            "line": 547,
+            "line": 551,
             "column": 1,
             "rule_id": "CF-ATTR-001",
             "severity": "warning",
             "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "mma.cuh",
-            "line": 1082,
-            "column": 13,
-            "rule_id": "CF-WMMA-001",
-            "severity": "error",
-            "snippet": "asm(\"mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\""
+            "file": "vendors/hip.h",
+            "line": 257,
+            "column": 24,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "typedef __hip_fp8_e4m3 __nv_fp8_e4m3;"
           },
           {
             "file": "CMakeLists.txt",
@@ -267,59 +236,83 @@
           },
           {
             "file": "common-context.cuh",
-            "line": 258,
+            "line": 260,
             "column": 84,
             "rule_id": "CF-LIB-001",
             "severity": "warning",
             "snippet": "CUBLAS_CHECK(cublasSetMathMode(cublas_handles[device][curr_stream_no], CUBLAS_TF32_TENSOR_OP_MATH));"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 32,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+            "file": "fattn-common.cuh",
+            "line": 635,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 32,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+            "file": "fattn-mma-f16.cuh",
+            "line": 1922,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_mma_get_nthreads(DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_mma_get_occupancy(DKQ, DV, ncols1*ncols2))"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 35,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+            "file": "fattn-tile.cuh",
+            "line": 774,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_tile_get_nthreads(type_K, type_V, DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_tile_get_occupancy(type_K, type_V, DKQ, DV, ncols1*"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 35,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+            "file": "fattn-vec.cuh",
+            "line": 24,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_vec_get_nthreads_device(), 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 40,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+            "file": "fattn.cu",
+            "line": 13,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(FATTN_KQ_STRIDE/2, 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 40,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+            "file": "fattn.cu",
+            "line": 88,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
+          },
+          {
+            "file": "fattn.cu",
+            "line": 196,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(nthreads, 1)"
+          },
+          {
+            "file": "fwht.cu",
+            "line": 11,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(4*ggml_cuda_get_physical_warp_size(), 1)"
+          },
+          {
+            "file": "fwht.cu",
+            "line": 71,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(NT, 1)"
           }
         ]
       }
@@ -328,12 +321,12 @@
       "slug": "flash-attention",
       "repo": "Dao-AILab/flash-attention",
       "repo_url": "https://github.com/Dao-AILab/flash-attention",
-      "commit_sha": "0d0376354223f4be5ce48fb373f44753164431f9",
+      "commit_sha": "928cdea0aaa96ea99a366109cc64d4207a69b84d",
       "directory_scanned": "csrc/flash_attn",
       "files_scanned": 116,
       "total_loc": 8048,
       "cdna": {
-        "scan_time_seconds": 0.823,
+        "scan_time_seconds": 0.467,
         "total_findings": 25,
         "by_rule": {
           "CF-W64-001": 20,
@@ -467,7 +460,7 @@
         ]
       },
       "rdna": {
-        "scan_time_seconds": 0.75,
+        "scan_time_seconds": 0.459,
         "total_findings": 5,
         "by_rule": {
           "CF-PTX-001": 4,
@@ -529,16 +522,16 @@
       "files_scanned": 27,
       "total_loc": 9271,
       "cdna": {
-        "scan_time_seconds": 0.87,
-        "total_findings": 24,
+        "scan_time_seconds": 0.485,
+        "total_findings": 26,
         "by_rule": {
           "CF-PTX-001": 10,
           "CF-ATTR-001": 7,
-          "CF-W64-001": 4,
+          "CF-W64-001": 6,
           "CF-WMMA-001": 3
         },
         "by_severity": {
-          "error": 17,
+          "error": 19,
           "warning": 7
         },
         "samples": [
@@ -552,11 +545,11 @@
           },
           {
             "file": "gemm_4bit_simt.cu",
-            "line": 140,
-            "column": 39,
+            "line": 137,
+            "column": 5,
             "rule_id": "CF-W64-001",
             "severity": "error",
-            "snippet": "const int lane_id = threadIdx.x & 31;"
+            "snippet": "constexpr int NUM_VAL = 32;            // 4-bit elements per lane per outer K step"
           },
           {
             "file": "gemm_4bit_sm75.cu",
@@ -589,6 +582,14 @@
             "rule_id": "CF-PTX-001",
             "severity": "error",
             "snippet": "asm volatile(\"st.global.cs.b32 [%0], %1;\" :: \"l\"(&C[m1 * N + n0]), \"r\"(c23));"
+          },
+          {
+            "file": "gemm_4bit_simt.cu",
+            "line": 140,
+            "column": 39,
+            "rule_id": "CF-W64-001",
+            "severity": "error",
+            "snippet": "const int lane_id = threadIdx.x & 31;"
           },
           {
             "file": "gemm_4bit_simt.cu",
@@ -653,19 +654,11 @@
             "rule_id": "CF-WMMA-001",
             "severity": "error",
             "snippet": "\"mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 \""
-          },
-          {
-            "file": "gemm_4bit_sm80.cu",
-            "line": 69,
-            "column": 5,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile("
           }
         ]
       },
       "rdna": {
-        "scan_time_seconds": 0.698,
+        "scan_time_seconds": 0.476,
         "total_findings": 20,
         "by_rule": {
           "CF-PTX-001": 10,
@@ -804,17 +797,17 @@
       "slug": "faiss",
       "repo": "facebookresearch/faiss",
       "repo_url": "https://github.com/facebookresearch/faiss",
-      "commit_sha": "c9e5114b8b28a80fee1422f6c9ce9eafe7d039bf",
+      "commit_sha": "b5f564c3caf134ca3a48bf52fd4d3200031829b1",
       "directory_scanned": "faiss/gpu",
       "files_scanned": 205,
-      "total_loc": 56018,
+      "total_loc": 56022,
       "cdna": {
-        "scan_time_seconds": 3.061,
-        "total_findings": 82,
+        "scan_time_seconds": 2.16,
+        "total_findings": 78,
         "by_rule": {
-          "CF-W64-002": 28,
+          "CF-W64-002": 23,
           "CF-W64-001": 23,
-          "CF-W64-004": 12,
+          "CF-W64-004": 13,
           "CF-W64-005": 7,
           "CF-W64-003": 6,
           "CF-ATTR-001": 3,
@@ -822,7 +815,7 @@
           "CF-LIB-001": 1
         },
         "by_severity": {
-          "error": 78,
+          "error": 74,
           "warning": 3,
           "info": 1
         },
@@ -950,7 +943,7 @@
         ]
       },
       "rdna": {
-        "scan_time_seconds": 3.755,
+        "scan_time_seconds": 2.136,
         "total_findings": 4,
         "by_rule": {
           "CF-ATTR-001": 3,
@@ -1000,20 +993,20 @@
       "slug": "vllm",
       "repo": "vllm-project/vllm",
       "repo_url": "https://github.com/vllm-project/vllm",
-      "commit_sha": "e35ab41175cb6e8d11b00fa041bc8e0118a00a04",
+      "commit_sha": "bc109b11445911c34c08dc0c7217038ad1f1a427",
       "directory_scanned": "csrc",
-      "files_scanned": 355,
-      "total_loc": 157812,
+      "files_scanned": 357,
+      "total_loc": 158317,
       "cdna": {
-        "scan_time_seconds": 13.812,
+        "scan_time_seconds": 8.379,
         "total_findings": 840,
         "by_rule": {
-          "CF-PTX-001": 287,
-          "CF-W64-001": 239,
+          "CF-PTX-001": 284,
+          "CF-W64-001": 242,
           "CF-ARCH-001": 88,
           "CF-W64-002": 66,
-          "CF-ATTR-001": 47,
-          "CF-W64-004": 29,
+          "CF-ATTR-001": 44,
+          "CF-W64-004": 32,
           "CF-FP8-001": 28,
           "CF-W64-005": 18,
           "CF-W64-003": 16,
@@ -1023,8 +1016,8 @@
           "CF-CG-001": 1
         },
         "by_severity": {
-          "error": 762,
-          "warning": 78
+          "error": 765,
+          "warning": 75
         },
         "samples": [
           {
@@ -1034,6 +1027,14 @@
             "rule_id": "CF-PTX-001",
             "severity": "error",
             "snippet": "asm volatile(\"trap;\");"
+          },
+          {
+            "file": "attention/dsa/fused_mqa_topk/common.cuh",
+            "line": 61,
+            "column": 3,
+            "rule_id": "CF-W64-004",
+            "severity": "error",
+            "snippet": "for (uint32_t d = 1; d < 32; d *= 2) {"
           },
           {
             "file": "attention/dsa/fused_mqa_topk/dense_scan.cuh",
@@ -1058,14 +1059,6 @@
             "rule_id": "CF-FP8-001",
             "severity": "warning",
             "snippet": "#include <cuda_fp8.h>"
-          },
-          {
-            "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
-            "line": 126,
-            "column": 5,
-            "rule_id": "CF-W64-004",
-            "severity": "error",
-            "snippet": "for (uint32_t o = 16; o > 0; o >>= 1)"
           },
           {
             "file": "attention/dsa/fused_mqa_topk/persistent_kernel.cuh",
@@ -1116,7 +1109,7 @@
             "snippet": "__syncwarp(subwarp_mask);"
           },
           {
-            "file": "hy_v4_ihc_kernels.cu",
+            "file": "ihc_boundary_kernels.cu",
             "line": 122,
             "column": 8,
             "rule_id": "CF-WMMA-001",
@@ -1150,20 +1143,20 @@
         ]
       },
       "rdna": {
-        "scan_time_seconds": 11.949,
-        "total_findings": 465,
+        "scan_time_seconds": 8.297,
+        "total_findings": 458,
         "by_rule": {
-          "CF-PTX-001": 287,
+          "CF-PTX-001": 282,
           "CF-ARCH-001": 88,
-          "CF-ATTR-001": 47,
+          "CF-ATTR-001": 45,
           "CF-FP8-001": 28,
           "CF-WMMA-001": 12,
           "CF-W64-007": 2,
           "CF-CG-001": 1
         },
         "by_severity": {
-          "error": 387,
-          "warning": 78
+          "error": 382,
+          "warning": 76
         },
         "samples": [
           {
@@ -1207,7 +1200,7 @@
             "snippet": "__syncwarp(subwarp_mask);"
           },
           {
-            "file": "hy_v4_ihc_kernels.cu",
+            "file": "ihc_boundary_kernels.cu",
             "line": 122,
             "column": 8,
             "rule_id": "CF-WMMA-001",
@@ -1293,19 +1286,19 @@
       "slug": "xformers",
       "repo": "facebookresearch/xformers",
       "repo_url": "https://github.com/facebookresearch/xformers",
-      "commit_sha": "25217ff933c4d6d29dcc4e26d487ab8e1c327fc1",
+      "commit_sha": "a2944949717bcc6831d853f072f3be4276790a09",
       "directory_scanned": "xformers/csrc",
       "files_scanned": 3,
       "total_loc": 295,
       "cdna": {
-        "scan_time_seconds": 0.02,
+        "scan_time_seconds": 0.016,
         "total_findings": 0,
         "by_rule": {},
         "by_severity": {},
         "samples": []
       },
       "rdna": {
-        "scan_time_seconds": 0.021,
+        "scan_time_seconds": 0.015,
         "total_findings": 0,
         "by_rule": {},
         "by_severity": {},
@@ -1321,14 +1314,14 @@
       "files_scanned": 8,
       "total_loc": 3994,
       "cdna": {
-        "scan_time_seconds": 0.316,
+        "scan_time_seconds": 0.159,
         "total_findings": 0,
         "by_rule": {},
         "by_severity": {},
         "samples": []
       },
       "rdna": {
-        "scan_time_seconds": 0.493,
+        "scan_time_seconds": 0.151,
         "total_findings": 0,
         "by_rule": {},
         "by_severity": {},
@@ -1339,12 +1332,12 @@
       "slug": "cutlass-examples",
       "repo": "NVIDIA/cutlass",
       "repo_url": "https://github.com/NVIDIA/cutlass",
-      "commit_sha": "e85fea63e8f7c25dbfef3077ba440dab3a033f3a",
+      "commit_sha": "12e371ab1dbb8eed2f7878b212a2c347c63cc9cc",
       "directory_scanned": "examples",
       "files_scanned": 376,
       "total_loc": 160134,
       "cdna": {
-        "scan_time_seconds": 9.15,
+        "scan_time_seconds": 6.458,
         "total_findings": 76,
         "by_rule": {
           "CF-W64-001": 37,
@@ -1484,7 +1477,7 @@
         ]
       },
       "rdna": {
-        "scan_time_seconds": 8.524,
+        "scan_time_seconds": 6.34,
         "total_findings": 20,
         "by_rule": {
           "CF-LIB-001": 7,
@@ -1625,19 +1618,19 @@
       "slug": "cupy",
       "repo": "cupy/cupy",
       "repo_url": "https://github.com/cupy/cupy",
-      "commit_sha": "3988a7ca36c9c089b9ada4f9a7c849fa652fe98c",
+      "commit_sha": "684bed93e88f515fcf7bbdc09d8ca8204361bc78",
       "directory_scanned": "cupy/_core/include",
       "files_scanned": 34,
       "total_loc": 6572,
       "cdna": {
-        "scan_time_seconds": 1.361,
+        "scan_time_seconds": 0.272,
         "total_findings": 0,
         "by_rule": {},
         "by_severity": {},
         "samples": []
       },
       "rdna": {
-        "scan_time_seconds": 0.737,
+        "scan_time_seconds": 0.278,
         "total_findings": 0,
         "by_rule": {},
         "by_severity": {},
@@ -1653,20 +1646,17 @@
       "files_scanned": 315,
       "total_loc": 56334,
       "cdna": {
-        "scan_time_seconds": 6.719,
-        "total_findings": 129,
+        "scan_time_seconds": 3.206,
+        "total_findings": 53,
         "by_rule": {
-          "CF-PTX-001": 42,
           "CF-ATTR-001": 28,
-          "CF-WMMA-001": 26,
-          "CF-W64-001": 12,
+          "CF-W64-001": 13,
           "CF-LIB-001": 11,
-          "CF-ARCH-001": 7,
-          "CF-FP8-001": 3
+          "CF-FP8-001": 1
         },
         "by_severity": {
-          "error": 87,
-          "warning": 38,
+          "warning": 36,
+          "error": 13,
           "info": 4
         },
         "samples": [
@@ -1687,30 +1677,6 @@
             "snippet": "#define WARP_SIZE 32"
           },
           {
-            "file": "common.cuh",
-            "line": 1046,
-            "column": 11,
-            "rule_id": "CF-FP8-001",
-            "severity": "warning",
-            "snippet": "const __nv_fp8_e4m3 xf(x);"
-          },
-          {
-            "file": "cp-async.cuh",
-            "line": 29,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
-          },
-          {
-            "file": "cp-async.cuh",
-            "line": 29,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
-          },
-          {
             "file": "fattn-common.cuh",
             "line": 998,
             "column": 1,
@@ -1719,12 +1685,12 @@
             "snippet": "__launch_bounds__(FATTN_KQ_STRIDE/2, 1)"
           },
           {
-            "file": "mma.cuh",
-            "line": 1079,
-            "column": 13,
-            "rule_id": "CF-WMMA-001",
-            "severity": "error",
-            "snippet": "asm(\"mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\""
+            "file": "vendors/hip.h",
+            "line": 257,
+            "column": 24,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "typedef __hip_fp8_e4m3 __nv_fp8_e4m3;"
           },
           {
             "file": "CMakeLists.txt",
@@ -1751,61 +1717,81 @@
             "snippet": "CUBLAS_CHECK(cublasSetMathMode(cublas_handles[device][curr_stream_no], CUBLAS_TF32_TENSOR_OP_MATH));"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 32,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
+            "file": "dequantize.cuh",
+            "line": 131,
+            "column": 28,
+            "rule_id": "CF-W64-001",
             "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+            "snippet": "const int64_t n   = tid/32;"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 32,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
+            "file": "dequantize.cuh",
+            "line": 250,
+            "column": 28,
+            "rule_id": "CF-W64-001",
             "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+            "snippet": "const int64_t ip  = tid/32;   // ip is 0 or 1"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 35,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+            "file": "fattn-common.cuh",
+            "line": 1058,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 35,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+            "file": "fattn-common.cuh",
+            "line": 1142,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 40,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
+            "file": "fattn-common.cuh",
+            "line": 1251,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
+          },
+          {
+            "file": "fattn-mma-f16.cuh",
+            "line": 1845,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_mma_get_nthreads(DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_mma_get_occupancy(DKQ, DV, ncols1*ncols2))"
+          },
+          {
+            "file": "fattn-tile.cuh",
+            "line": 707,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_tile_get_occupancy(DKQ, DV, ncols1*ncols2))"
+          },
+          {
+            "file": "fattn-tile.cuh",
+            "line": 780,
+            "column": 5,
+            "rule_id": "CF-W64-001",
             "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+            "snippet": "constexpr int warp_size = 32;"
           }
         ]
       },
       "rdna": {
-        "scan_time_seconds": 4.954,
-        "total_findings": 117,
+        "scan_time_seconds": 3.173,
+        "total_findings": 40,
         "by_rule": {
-          "CF-PTX-001": 42,
           "CF-ATTR-001": 28,
-          "CF-WMMA-001": 26,
           "CF-LIB-001": 11,
-          "CF-ARCH-001": 7,
-          "CF-FP8-001": 3
+          "CF-FP8-001": 1
         },
         "by_severity": {
-          "error": 75,
-          "warning": 38,
+          "warning": 36,
           "info": 4
         },
         "samples": [
@@ -1818,30 +1804,6 @@
             "snippet": "if (NCCL_FOUND)"
           },
           {
-            "file": "common.cuh",
-            "line": 1046,
-            "column": 11,
-            "rule_id": "CF-FP8-001",
-            "severity": "warning",
-            "snippet": "const __nv_fp8_e4m3 xf(x);"
-          },
-          {
-            "file": "cp-async.cuh",
-            "line": 29,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
-          },
-          {
-            "file": "cp-async.cuh",
-            "line": 29,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::256B [%0], [%1], 16;\""
-          },
-          {
             "file": "fattn-common.cuh",
             "line": 998,
             "column": 1,
@@ -1850,12 +1812,12 @@
             "snippet": "__launch_bounds__(FATTN_KQ_STRIDE/2, 1)"
           },
           {
-            "file": "mma.cuh",
-            "line": 1079,
-            "column": 13,
-            "rule_id": "CF-WMMA-001",
-            "severity": "error",
-            "snippet": "asm(\"mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\""
+            "file": "vendors/hip.h",
+            "line": 257,
+            "column": 24,
+            "rule_id": "CF-FP8-001",
+            "severity": "warning",
+            "snippet": "typedef __hip_fp8_e4m3 __nv_fp8_e4m3;"
           },
           {
             "file": "CMakeLists.txt",
@@ -1882,52 +1844,76 @@
             "snippet": "CUBLAS_CHECK(cublasSetMathMode(cublas_handles[device][curr_stream_no], CUBLAS_TF32_TENSOR_OP_MATH));"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 32,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+            "file": "fattn-common.cuh",
+            "line": 1058,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 32,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\""
+            "file": "fattn-common.cuh",
+            "line": 1142,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 35,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+            "file": "fattn-common.cuh",
+            "line": 1251,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(D, 1)"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 35,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global.L2::64B [%0], [%1], 16;\""
+            "file": "fattn-mma-f16.cuh",
+            "line": 1845,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_mma_get_nthreads(DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_mma_get_occupancy(DKQ, DV, ncols1*ncols2))"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 40,
-            "column": 9,
-            "rule_id": "CF-PTX-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+            "file": "fattn-tile.cuh",
+            "line": 707,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_tile_get_occupancy(DKQ, DV, ncols1*ncols2))"
           },
           {
-            "file": "cp-async.cuh",
-            "line": 40,
-            "column": 23,
-            "rule_id": "CF-ARCH-001",
-            "severity": "error",
-            "snippet": "asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\""
+            "file": "fattn-vec.cuh",
+            "line": 20,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(ggml_cuda_fattn_vec_get_nthreads_device(), 1)"
+          },
+          {
+            "file": "fattn.cu",
+            "line": 12,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(256, 1)"
+          },
+          {
+            "file": "fwht.cu",
+            "line": 9,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(4*ggml_cuda_get_physical_warp_size(), 1)"
+          },
+          {
+            "file": "fwht.cu",
+            "line": 69,
+            "column": 1,
+            "rule_id": "CF-ATTR-001",
+            "severity": "warning",
+            "snippet": "__launch_bounds__(NT, 1)"
           }
         ]
       }
