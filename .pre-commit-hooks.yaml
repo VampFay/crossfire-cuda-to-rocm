@@ -1,0 +1,7 @@
+- id: crossfire-audit
+  name: Crossfire Wave64 & ROCm Audit
+  description: Audit CUDA/HIP (.cu/.cuh) source files for AMD Wave64 and ROCm portability hazards (zero GPU required).
+  entry: crossfire audit --fail-on error
+  language: python
+  types_or: [c++, c]
+  files: \.(cu|cuh)$
