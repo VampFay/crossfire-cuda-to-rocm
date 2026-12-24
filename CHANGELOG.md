@@ -5,6 +5,20 @@ All notable changes to `crossfire-rocm` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-24
+
+### Added
+- **Build-aware `--compile-commands` gating**: Parses `compile_commands.json` (preferring HIP/ROCm entries when both HIP and `nvcc` exist) and transitively resolves live-included headers via `-I`/`-isystem`.
+- **Zero-setup header reachability downgrade**: Multi-file directory scans without `compile_commands.json` downgrade `error` findings in headers whose live inclusion cannot be confirmed to `warning` with an explicit reachability note.
+- **Wave64 coverage**: Closed indirect 32-bit mask variable/macro miss (`CF-W64-002`) and bit-shift shuffle loop miss (`CF-W64-004` for `1 << i` with `i < 5` / `<= 4`).
+- **Out-of-sample precision audit**: Published the frozen `v1.0.1` 100-error manual audit across 5 untouched public CUDA repos in `README.md` and `benchmarks/BENCHMARKS.md`.
+
+### Changed
+- Tightened `CF-W64-001` (downgraded 1D `__shared__ T buf[32]` to `warning`; skipped non-warp data alignment and matrix tile dimension constants).
+- Grouped `CF-CDNA-001` findings to one representative finding per enclosing function/scope.
+- Added `__libcuda_ptx_isa`, `PTX_AVAILABLE`, and `ASYNC_COPY_AVAILABLE` to CUDA-only guard macros.
+- Removed duplicate `.github/actions/audit/action.yml` in favor of root Marketplace `action.yml`.
+
 ## [1.0.1] - 2026-12-24
 
 ### Fixed

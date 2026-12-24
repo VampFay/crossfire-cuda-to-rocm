@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     # ---- App ----
     app_name: str = "Crossfire"
-    app_version: str = "1.0.1"
+    app_version: str = "1.0.2"
     debug: bool = False
     crossfire_data_dir: str = ""
 
