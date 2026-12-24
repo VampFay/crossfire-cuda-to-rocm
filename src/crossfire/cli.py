@@ -20,6 +20,12 @@ from typing import Any
 
 from crossfire import __version__
 
+# Stable CLI exit codes for CI pipelines
+EXIT_OK = 0
+EXIT_FINDINGS = 1
+EXIT_USAGE_OR_CONFIG = 2
+EXIT_SANDBOX_UNAVAILABLE = 3
+
 PROVIDER_CHOICES = (
     "auto",
     "anthropic",
@@ -166,15 +172,11 @@ async def _port_no_sandbox(
             )
 
         if provider != "auto":
+            from crossfire.models.base import managed_client
             from crossfire.models.registry import ProviderRegistry
 
-            client = ProviderRegistry().get_client(provider=provider)
-            try:
+            async with managed_client(ProviderRegistry().get_client(provider=provider)) as client:
                 response = await client.translate(cuda_source, rag_context=rag_context)
-            finally:
-                aclose = getattr(client, "aclose", None)
-                if callable(aclose):
-                    await aclose()
             return response.code, {
                 "provider": provider,
                 "model": response.model_name or provider,
@@ -188,15 +190,11 @@ async def _port_no_sandbox(
         # In auto mode without sandbox, try ProviderRegistry first if configured
         # with a real (non-stub) backend, otherwise fall back to deterministic HIPIFY.
         try:
+            from crossfire.models.base import managed_client
             from crossfire.models.registry import ProviderRegistry
 
-            client = ProviderRegistry().get_client(provider="auto")
-            try:
+            async with managed_client(ProviderRegistry().get_client(provider="auto")) as client:
                 response = await client.translate(cuda_source, rag_context=rag_context)
-            finally:
-                aclose = getattr(client, "aclose", None)
-                if callable(aclose):
-                    await aclose()
             if response.code and not response.used_stub:
                 return response.code, {
                     "provider": "auto",
@@ -634,6 +632,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="crossfire",
         description="Crossfire — CUDA-to-ROCm Wave64 auditor, translation agent, and verifier",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Exit codes:\n"
+            "  0  Clean / verification passed\n"
+            "  1  Audit findings threshold hit or verification failed\n"
+            "  2  CLI usage, missing path, or configuration error\n"
+            "  3  ROCm/Docker sandbox unavailable"
+        ),
     )
     parser.add_argument(
         "--version",
