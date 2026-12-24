@@ -68,7 +68,9 @@ def _handle_audit(args: argparse.Namespace) -> int:
     from crossfire.analyzers.wave64_auditor import (
         audit_path,
         filter_against_baseline,
+        format_html,
         format_json,
+        format_markdown,
         format_sarif,
         format_terminal,
     )
@@ -111,6 +113,8 @@ def _handle_audit(args: argparse.Namespace) -> int:
         "terminal": format_terminal,
         "json": format_json,
         "sarif": format_sarif,
+        "markdown": format_markdown,
+        "html": format_html,
     }
     rendered = formatters[args.format](findings)
     _write_output(rendered, args.output)
@@ -652,7 +656,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit_parser.add_argument(
         "--format",
-        choices=("terminal", "json", "sarif"),
+        choices=("terminal", "json", "sarif", "markdown", "html"),
         default="terminal",
         help="Output format (default: terminal)",
     )
