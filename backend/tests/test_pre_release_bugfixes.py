@@ -158,10 +158,10 @@ async def test_run_verify_restores_rocm_arch_env_and_settings(
 
 
 def test_version_is_1_0_0_and_hip_suffix_handling() -> None:
-    """Package version must be 1.0.1 and .cuh filenames must map cleanly to .hip."""
+    """Package version must be 1.0.2 and .cuh filenames must map cleanly to .hip."""
     import crossfire
     from crossfire.config import settings
 
-    assert crossfire.__version__ == "1.0.1"
-    assert settings.app_version == "1.0.1"
+    assert crossfire.__version__ == "1.0.2"
+    assert settings.app_version == "1.0.2"
     assert Path("my_cuda_header.cuh").with_suffix(".hip").name == "my_cuda_header.hip"
