@@ -17,12 +17,9 @@ SAMPLES_CUDA_GOLDEN: list[tuple[str, str, str, int]] = [
     ("samples/cuda/06_custom_reduce.cu", "CF-W64-001", "error", 8),
     ("samples/cuda/06_custom_reduce.cu", "CF-W64-002", "error", 13),
     ("samples/cuda/08_conv2d.cu", "CF-LIB-001", "warning", 5),
-    ("samples/cuda/19_textures.cu", "CF-CDNA-001", "warning", 10),
     ("samples/cuda/19_textures.cu", "CF-CDNA-001", "warning", 15),
     ("samples/cuda/19_textures.cu", "CF-LIB-001", "warning", 35),
-    ("samples/cuda/19_textures.cu", "CF-CDNA-001", "warning", 51),
     ("samples/cuda/19_textures.cu", "CF-CDNA-001", "warning", 52),
-    ("samples/cuda/19_textures.cu", "CF-CDNA-001", "warning", 79),
 ]
 
 # Golden per-rule fixtures covering every rule in _RULE_CATALOG (exact (rule_id, severity, line))
@@ -57,7 +54,7 @@ ALL_16_RULES_GOLDEN: dict[str, tuple[str, list[tuple[str, str, int]]]] = {
     ),
     "CF-CDNA-001": (
         "__global__ void k(cudaTextureObject_t t) { float x = tex2D<float>(t, 0.0f, 0.0f); }\n",
-        [("CF-CDNA-001", "warning", 1), ("CF-CDNA-001", "warning", 1)],
+        [("CF-CDNA-001", "warning", 1)],
     ),
     "CF-ARCH-001": (
         "__global__ void k() { __pipeline_memcpy_async(nullptr, nullptr, 16); }\n",

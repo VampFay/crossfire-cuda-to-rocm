@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 class TestForkedPrAndActionEscaping:
     def test_action_yml_skips_forked_prs_and_escapes_html_in_markdown(self):
-        action_path = REPO_ROOT / ".github" / "actions" / "audit" / "action.yml"
+        action_path = REPO_ROOT / "action.yml"
         content = action_path.read_text(encoding="utf-8")
         assert "PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}" in content
         assert "if pr_head_repo and repo and pr_head_repo != repo:" in content

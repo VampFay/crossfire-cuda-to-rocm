@@ -226,3 +226,27 @@ python benchmarks/run_hardware_validation.py --arch gfx1100 --output benchmarks/
 ```bash
 python benchmarks/run_hardware_validation.py --arch gfx942 --use-agent --output benchmarks/hardware_validation_results.json
 ```
+
+## 6. Out-of-Sample Manual Precision Audit (`v1.0.1` Frozen Baseline)
+
+To evaluate precision without in-sample overfitting, 100 `severity="error"` findings (`--target cdna`, `seed=20261224`) were deterministically sampled from frozen `v1.0.1` across 5 previously untouched public CUDA repositories (`NVIDIA/TensorRT-LLM`, `microsoft/DeepSpeed`, `NVIDIA/TransformerEngine`, `pytorch/FBGEMM`, and `NVlabs/instant-ngp`) and hand-labeled against `±25`-line source context and enclosing preprocessor stacks (full labeled dataset in `benchmarks/oos_audit_labeled_100.json`).
+
+Two distinct definitions of "true positive" are reported explicitly:
+- **Strict HIP-live build hazard (primary)**: The flagged construct is active under a ROCm/HIP build (not compiled out by a PTX/CUDA guard or paired with a working `#else` portable fallback) and causes a real compile failure, CDNA incompatibility, or Wave64 correctness bug.
+- **Non-vendored kernel code (`N = 80`)**: Same strict rubric excluding 20 findings inside NVIDIA's vendored `cuda_ptx/cuda_ptx.h` header guarded by `#if __libcuda_ptx_isa >= N`.
+
+| Rubric / Slice | TP / N | Precision | 95% Wilson CI |
+|---|---:|---:|---|
+| **Strict HIP-live build hazard (Primary)** | 72 / 100 | **72.0%** | [62.5%, 79.9%] |
+| Ultra-strict (any undefined project macro = FP) | 65 / 100 | 65.0% | [55.3%, 73.6%] |
+| Non-vendored kernel code (excl. `cuda_ptx.h`) | 72 / 80 | **90.0%** | [81.5%, 94.8%] |
+
+| Repository | TP / N | FP | Precision | Primary FP Root Cause |
+|---|---:|---:|---:|---|
+| `NVlabs/instant-ngp` | 20 / 20 | 0 | 100.0% | None (`CF-CDNA-001` surface APIs) |
+| `NVIDIA/TransformerEngine` | 22 / 23 | 1 | 95.7% | `WARP_TILE_DIM_Y = 32` tile dim (`#50`) |
+| `pytorch/FBGEMM` | 3 / 4 | 1 | 75.0% | `row_start & 31` alignment inside `blockDim.x == 32` (`#42`) |
+| `microsoft/DeepSpeed` | 14 / 20 | 6 | 70.0% | `#ifdef PTX_AVAILABLE` / `ASYNC_COPY_AVAILABLE` with `#else` fallbacks |
+| `NVIDIA/TensorRT-LLM` | 13 / 33 | 20 | 39.4% | `#if __libcuda_ptx_isa >= N` in vendored `cuda_ptx.h` |
+
+Because `v1.0.1` scored `72.0%` under the strict HIP-live rubric (and single-file scanning cannot verify include-site guards on already-ported dual CUDA/HIP codebases without build metadata), Crossfire is positioned as a **zero-setup CUDA-to-ROCm porting scanner & triage tool**, with `--compile-commands` build-aware mode and unverified-header downgrade added in `v1.0.2`. A fresh 100-error hand-labeled audit on untouched HIP-supporting repositories is required before claiming `>= 80%` CI-gating precision.
