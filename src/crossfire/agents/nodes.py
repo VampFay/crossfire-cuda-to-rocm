@@ -237,8 +237,13 @@ def is_sandbox_unavailable_error(errors: str | None) -> bool:
 
 
 def _compute_attempt_hash(translated_code: str, error_text: str) -> str:
-    """Compute a stable SHA-256 hash of (translated_code, normalized_error)."""
-    payload = f"{translated_code}\n---\n{_normalize_error(error_text)}"
+    """Compute a stable SHA-256 hash of (normalized_code, normalized_error)."""
+    from crossfire.memory.store import _normalize_source
+
+    normalized_code = "\n".join(
+        line for line in _normalize_source(translated_code or "").splitlines() if line.strip()
+    )
+    payload = f"{normalized_code}\n---\n{_normalize_error(error_text)}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -546,6 +551,47 @@ async def translate_node(
     return update
 
 
+def _run_post_translate_static_check(
+    translated_code: str,
+    filename: str = "translated.hip",
+) -> tuple[str, list[dict[str, Any]]]:
+    """Run fast in-memory Wave64/CDNA static audit before invoking hipcc.
+
+    Returns `(formatted_error_text, diagnostics_list)` for `error`-severity
+    findings only, or `("", [])` when the translation is clean enough to compile.
+    """
+    if not translated_code or not translated_code.strip():
+        return "", []
+    try:
+        from crossfire.analyzers.wave64_auditor import audit_source
+
+        findings = audit_source(translated_code, filename=filename, target="cdna")
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        logger.debug(f"Pre-compile static check skipped due to error: {exc}")
+        return "", []
+
+    blocking = [f for f in findings if f.severity == "error"]
+    if not blocking:
+        return "", []
+
+    lines: list[str] = []
+    diagnostics: list[dict[str, Any]] = []
+    for finding in blocking[:8]:
+        msg = f"[{finding.rule_id}] {finding.message} -> {finding.suggestion}"
+        lines.append(f"{filename}:{finding.line}:1: error: {msg}")
+        diagnostics.append(
+            {
+                "file": filename,
+                "line": finding.line,
+                "column": 1,
+                "severity": "error",
+                "message": msg,
+                "code_snippet": _extract_code_snippet(translated_code, finding.line),
+            }
+        )
+    return "\n".join(lines), diagnostics
+
+
 # ============================================================
 # Node 3: COMPILE
 # ============================================================
@@ -565,11 +611,46 @@ async def compile_node(
     })
 
     translated_code = state.get("translated_code") or ""
+    hip_filename = Path(state["filename"]).with_suffix(".hip").name
+
+    # Deterministic pre-compile static gate: catch Wave64/CDNA error hazards
+    # in ~3ms before paying for a hipcc compile round-trip.
+    static_err, static_diags = _run_post_translate_static_check(
+        translated_code, filename=hip_filename
+    )
+    if static_err:
+        logger.info(
+            f"[{job_id}] Pre-compile static gate caught {len(static_diags)} "
+            "blocking Wave64/CDNA error(s) — skipping hipcc"
+        )
+        compile_dict = {
+            "success": False,
+            "binary_path": None,
+            "errors": f"PRE-COMPILE STATIC CHECK FAILED:\n{static_err}",
+            "warnings": [],
+            "compile_time_ms": 0,
+            "diagnostics": static_diags,
+        }
+        record = _build_iteration_record(
+            state,
+            compile_success=False,
+            run_success=False,
+            diff_success=False,
+            error_feedback=compile_dict["errors"],
+        )
+        update: dict[str, Any] = {
+            "compile_result": compile_dict,
+            "compiler_diagnostics": static_diags,
+            "history": [*state.get("history", []), record],
+        }
+        update.update(_detect_oscillation(state, translated_code, compile_dict["errors"]))
+        _record_progress(config, update)
+        return update
+
     sandbox = SandboxClient()
     configurable = (config or {}).get("configurable") or {}
     include_dirs = configurable.get("include_dirs") or []
     allowed_include_roots = configurable.get("allowed_include_roots") or []
-    hip_filename = Path(state["filename"]).with_suffix(".hip").name
     if include_dirs:
         result = await sandbox.compile(
             translated_code,
@@ -777,6 +858,30 @@ async def diff_node(
             f"mse={diff.mse}, mismatched={diff.mismatched_keys}"
         )
         update.update(_detect_oscillation(state, translated_code, err_summary))
+    else:
+        prior_failures = [
+            h for h in state.get("history", [])
+            if (not h.get("compile_success") or not h.get("diff_success"))
+            and h.get("error_feedback")
+        ]
+        if prior_failures and translated_code:
+            try:
+                from crossfire.memory.store import get_memory
+                from crossfire.rag.corpus import extract_rule_ids
+
+                mem = get_memory()
+                if hasattr(mem, "store_repair"):
+                    last_err = str(prior_failures[-1]["error_feedback"])
+                    rules = extract_rule_ids(last_err)
+                    mem.store_repair(
+                        error_text=last_err,
+                        failed_snippet=state.get("cuda_source", "")[:1200],
+                        repaired_snippet=translated_code[:1500],
+                        rule_id=rules[0] if rules else None,
+                        fix_notes=f"Verified repair for {state.get('filename', 'kernel.cu')}",
+                    )
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                logger.debug(f"[{job_id}] Failure-repair memory store skipped: {exc}")
 
     _record_progress(config, update)
     return update
@@ -836,6 +941,42 @@ async def debug_node(
             f"OUTPUT MISMATCH: max_abs_error={max_err}, mse={mse}, "
             f"threshold={diff_result.get('threshold', 1e-5)}"
         )
+
+    raw_error_text = "\n\n".join(feedback_parts) if feedback_parts else ""
+    if raw_error_text:
+        from crossfire.rag.corpus import extract_rule_ids, get_targeted_chunks
+
+        rule_ids = extract_rule_ids(raw_error_text)
+
+        # 1. Check failure-mode repair memory for a proven prior fix
+        try:
+            from crossfire.memory.store import get_memory
+
+            mem = get_memory()
+            if hasattr(mem, "lookup_repair"):
+                prior_fix = mem.lookup_repair(
+                    raw_error_text,
+                    rule_id=rule_ids[0] if rule_ids else None,
+                )
+                if prior_fix:
+                    notes = f" ({prior_fix['fix_notes']})" if prior_fix.get("fix_notes") else ""
+                    feedback_parts.append(
+                        f"PROVEN PRIOR FIX FROM MEMORY{notes}:\n"
+                        f"```cpp\n{prior_fix['repaired_snippet'][:1000]}\n```"
+                    )
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            logger.debug(f"[{job_id}] Failure-repair memory lookup skipped: {exc}")
+
+        # 2. Attach compact, deterministic per-rule / per-diagnostic ROCm reference chunks
+        targeted_chunks = get_targeted_chunks(raw_error_text, rule_ids=rule_ids, max_chunks=2)
+        if targeted_chunks:
+            chunk_blocks = [
+                f"### {chunk['id']}\n{chunk['text'].strip()}"
+                for chunk in targeted_chunks
+            ]
+            feedback_parts.append(
+                "TARGETED ROCM REFERENCE:\n" + "\n\n".join(chunk_blocks)
+            )
 
     feedback = "\n\n".join(feedback_parts) if feedback_parts else "Unknown error"
     logger.debug(f"[{job_id}] Feedback: {feedback[:200]}...")

@@ -1,0 +1,137 @@
+name: Agent & Accuracy Evals
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    # Weekly Monday 06:00 UTC regression sweep
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      live_provider:
+        description: "Optional live remote provider (stub, fireworks, anthropic, openai, openrouter)"
+        required: false
+        default: "stub"
+        type: choice
+        options:
+          - stub
+          - fireworks
+          - anthropic
+          - openai
+          - openrouter
+
+jobs:
+  evals:
+    name: Accuracy & Agent Evals
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FIREWORKS_API_KEY: ${{ secrets.FIREWORKS_API_KEY || 'test' }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY || '' }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || '' }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY || '' }}
+      ALLOW_STUB_FALLBACK: "true"
+      ALLOW_STUB_SANDBOX: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install package and dev dependencies
+        run: pip install --no-cache-dir -e ".[dev]"
+
+      - name: Run Wave64 labeled accuracy benchmark
+        run: python benchmarks/run_accuracy_benchmark.py --output /tmp/accuracy_results.json
+
+      - name: Run benchmark and agent intelligence eval suites
+        run: python -m pytest backend/tests/test_benchmarks.py backend/tests/test_asi_agent_evals.py backend/tests/test_repair_loop.py -v
+
+      - name: Publish eval metrics to GitHub Step Summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          results_path = Path("/tmp/accuracy_results.json")
+          if not summary_path or not results_path.is_file():
+              raise SystemExit(0)
+
+          data = json.loads(results_path.read_text(encoding="utf-8"))
+          s = data["summary"]
+          lines = [
+              "## Crossfire Accuracy & Agent Eval Report",
+              "",
+              "| Metric | Value |",
+              "|---|---|",
+              f"| Total Corpus Cases | {data['total_cases']} |",
+              f"| Exact Case Matches | {data['exact_case_matches']} / {data['total_cases']} |",
+              f"| Rules Covered | {data['rules_covered']} |",
+              f"| Precision | {s['precision']:.4f} |",
+              f"| Recall | {s['recall']:.4f} |",
+              f"| F1 Score | {s['f1']:.4f} |",
+              f"| False Positive Rate | {s['fpr']:.4f} |",
+              "",
+          ]
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines))
+          PY
+
+      - name: Optional live remote provider smoke eval
+        if: ${{ inputs.live_provider && inputs.live_provider != 'stub' }}
+        env:
+          CROSSFIRE_PROVIDER: ${{ inputs.live_provider }}
+        run: |
+          python - <<'PY'
+          import asyncio
+          import os
+          from crossfire.agents.graph import run_agent
+
+          provider = os.environ.get("CROSSFIRE_PROVIDER", "")
+          key_map = {
+              "fireworks": "FIREWORKS_API_KEY",
+              "anthropic": "ANTHROPIC_API_KEY",
+              "openai": "OPENAI_API_KEY",
+              "openrouter": "OPENROUTER_API_KEY",
+          }
+          key_val = os.environ.get(key_map.get(provider, ""), "")
+          if not key_val or key_val == "test":
+              print(f"Skipping live eval for {provider}: API key secret not configured.")
+              raise SystemExit(0)
+
+          sample = (
+              "#include <cuda_runtime.h>\n"
+              "__global__ void scale(float* x, int n) {\n"
+              "    int i = blockIdx.x * blockDim.x + threadIdx.x;\n"
+              "    if (i < n) x[i] *= 2.0f;\n"
+              "}\n"
+          )
+          res = asyncio.run(
+              run_agent(
+                  job_id=f"ci-eval-{provider}",
+                  cuda_source=sample,
+                  filename="scale.cu",
+                  max_iterations=2,
+                  provider=provider,
+              )
+          )
+          print(
+              f"Live eval ({provider}): status={res.status.value}, "
+              f"tokens={res.total_tokens}, cost_usd={res.total_cost_usd:.6f}, "
+              f"iterations={len(res.iterations)}"
+          )
+          assert res.translated_code, "Expected non-empty translated_code"
+          PY
+
+      - name: Upload accuracy benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossfire-eval-results
+          path: /tmp/accuracy_results.json
+          if-no-files-found: ignore

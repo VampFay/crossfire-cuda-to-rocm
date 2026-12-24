@@ -441,3 +441,89 @@ maps CUDA symbols to HIP equivalents for most of the public API.""",
         "metadata": {"source": "rocm_docs", "category": "translation_table", "api": "headers"},
     },
 ]
+# ============================================================
+# Deterministic per-rule & diagnostic-targeted chunk selection
+# ============================================================
+
+import re as _re
+
+_CHUNKS_BY_ID: dict[str, dict[str, Any]] = {c["id"]: c for c in CURATED_CHUNKS}
+
+_RULE_ID_TO_CHUNKS: dict[str, tuple[str, ...]] = {
+    "CF-W64-001": ("hip_warp_shuffle",),
+    "CF-W64-002": ("hip_warp_shuffle",),
+    "CF-W64-003": ("hip_warp_shuffle",),
+    "CF-W64-004": ("hip_warp_shuffle",),
+    "CF-W64-005": ("hip_warp_shuffle",),
+    "CF-W64-006": ("hip_warp_shuffle",),
+    "CF-W64-007": ("hip_warp_shuffle",),
+    "CF-W64-008": ("hip_warp_shuffle",),
+    "CF-W64-009": ("hip_warp_shuffle",),
+    "CF-MEM-001": ("hip_shared_memory",),
+    "CF-MEM-002": ("hip_shared_memory",),
+    "CF-CDNA-001": ("translation_table_headers", "hip_warp_shuffle"),
+    "CF-CDNA-002": ("hip_warp_shuffle",),
+    "CF-CDNA-003": ("hip_warp_shuffle",),
+    "CF-LIB-001": ("miopen_overview", "hipblas_overview", "rocprim_overview"),
+}
+
+_DIAGNOSTIC_PATTERNS: tuple[tuple[_re.Pattern[str], tuple[str, ...]], ...] = (
+    (_re.compile(r"cudnn|miopen", _re.IGNORECASE), ("miopen_tensor_descriptor", "miopen_convolution_forward", "miopen_overview")),
+    (_re.compile(r"cublas|hipblas|sgemm|dgemm", _re.IGNORECASE), ("hipblas_sgemm", "hipblas_overview")),
+    (_re.compile(r"__shfl|__ballot|__any_sync|__all_sync|__activemask|warpsize|0xffffffff", _re.IGNORECASE), ("hip_warp_shuffle",)),
+    (_re.compile(r"<<<|>>>|hiplaunchkernelggl", _re.IGNORECASE), ("hip_launch_kernel",)),
+    (_re.compile(r"cudamalloc|hipmalloc", _re.IGNORECASE), ("hip_runtime_malloc", "translation_table_runtime")),
+    (_re.compile(r"cudamemcpy|hipmemcpy", _re.IGNORECASE), ("hip_runtime_memcpy", "translation_table_runtime")),
+    (_re.compile(r"cudastream|hipstream", _re.IGNORECASE), ("hip_streams",)),
+    (_re.compile(r"cudaevent|hipevent", _re.IGNORECASE), ("hip_events",)),
+    (_re.compile(r"thrust::|rocprim::|cub::", _re.IGNORECASE), ("rocprim_overview",)),
+    (_re.compile(r"aten/cuda|c10/cuda|torch::|pybind11", _re.IGNORECASE), ("pytorch_extension_porting",)),
+    (_re.compile(r"no such file|fatal error:.*\.h|cuda_runtime\.h|cublas_v2\.h", _re.IGNORECASE), ("translation_table_headers",)),
+    (_re.compile(r"undeclared identifier\s+'?cuda|cuda[A-Z][a-zA-Z0-9_]*", _re.IGNORECASE), ("translation_table_runtime",)),
+)
+
+_RULE_TAG_RE = _re.compile(r"\b(CF-[A-Z0-9]+-\d{3})\b")
+
+
+def extract_rule_ids(text: str) -> list[str]:
+    """Extract unique Crossfire audit rule IDs (e.g. CF-W64-001) in order of appearance."""
+    seen: list[str] = []
+    for match in _RULE_TAG_RE.finditer(text or ""):
+        rid = match.group(1)
+        if rid not in seen:
+            seen.append(rid)
+    return seen
+
+
+def get_targeted_chunks(
+    error_text: str,
+    *,
+    rule_ids: list[str] | None = None,
+    max_chunks: int = 2,
+) -> list[dict[str, Any]]:
+    """Return exact ROCm reference chunks matching failing rule IDs or hipcc diagnostics.
+
+    Deterministic and zero-latency: avoids broad top-k vector search noise in
+    the repair loop by selecting only chunks directly implicated by the failure.
+    """
+    if max_chunks <= 0:
+        return []
+
+    selected_ids: list[str] = []
+    text = error_text or ""
+
+    # 1. Explicit or embedded Crossfire rule IDs first
+    effective_rules = list(rule_ids) if rule_ids else extract_rule_ids(text)
+    for rid in effective_rules:
+        for cid in _RULE_ID_TO_CHUNKS.get(rid, ()):
+            if cid not in selected_ids and cid in _CHUNKS_BY_ID:
+                selected_ids.append(cid)
+
+    # 2. hipcc / compiler / runtime diagnostic symbol patterns
+    for pattern, chunk_ids in _DIAGNOSTIC_PATTERNS:
+        if pattern.search(text):
+            for cid in chunk_ids:
+                if cid not in selected_ids and cid in _CHUNKS_BY_ID:
+                    selected_ids.append(cid)
+
+    return [_CHUNKS_BY_ID[cid] for cid in selected_ids[:max_chunks]]

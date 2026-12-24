@@ -57,6 +57,13 @@ from crossfire.ws.handler import broadcast
 # Conditional edge logic
 # ============================================================
 
+def has_oscillation_loop(attempt_hashes: list[str] | None) -> bool:
+    """Return True if attempt_hashes contains a repeated patch/error or 2-cycle."""
+    if not attempt_hashes or len(attempt_hashes) < 2:
+        return False
+    return len(attempt_hashes) != len(set(attempt_hashes))
+
+
 def should_run_after_compile(state: AgentState) -> str:
     """After compile: run if success, stop on oscillation/budget, else debug."""
     compile_result = state.get("compile_result") or {}
@@ -66,6 +73,15 @@ def should_run_after_compile(state: AgentState) -> str:
     if state.get("status") == "failed" or state.get("error"):
         logger.warning(f"[{state['job_id']}] Stopping after compile: {state.get('error')}")
         return END
+
+    if state.get("escalated") and has_oscillation_loop(state.get("attempt_hashes")):
+        hashes = state.get("attempt_hashes") or []
+        if len(hashes) >= 3 and hashes[-1] in hashes[:-1]:
+            logger.warning(
+                f"[{state['job_id']}] Adaptive early stop after compile: "
+                "oscillation persisted after remote escalation"
+            )
+            return END
 
     compile_errors = compile_result.get("errors") if compile_result else None
     if is_sandbox_unavailable_error(compile_errors):
@@ -111,6 +127,15 @@ def should_continue_after_diff(state: AgentState) -> str:
     if state.get("status") == "failed" or state.get("error"):
         logger.warning(f"[{state['job_id']}] Stopping after diff: {state.get('error')}")
         return END
+
+    if state.get("escalated") and has_oscillation_loop(state.get("attempt_hashes")):
+        hashes = state.get("attempt_hashes") or []
+        if len(hashes) >= 3 and hashes[-1] in hashes[:-1]:
+            logger.warning(
+                f"[{state['job_id']}] Adaptive early stop after diff: "
+                "oscillation persisted after remote escalation"
+            )
+            return END
 
     if state["iteration"] >= state["max_iterations"]:
         logger.warning(f"[{state['job_id']}] Max iterations reached, giving up")
