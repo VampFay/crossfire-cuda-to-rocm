@@ -9,22 +9,15 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_root_and_nested_actions_are_valid_and_in_sync() -> None:
+def test_root_action_is_valid_and_no_duplicate_nested_action() -> None:
     root_action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
-    nested_action = yaml.safe_load(
-        (REPO_ROOT / ".github/actions/audit/action.yml").read_text(encoding="utf-8")
-    )
+    assert not (REPO_ROOT / ".github/actions/audit/action.yml").exists()
 
-    for action in (root_action, nested_action):
-        assert action["name"] == "Crossfire Wave64 & ROCm Audit"
-        assert "branding" in action
-        assert action["branding"]["icon"] == "shield"
-        assert action["branding"]["color"] == "red"
-        assert action["runs"]["using"] == "composite"
-
-    assert root_action["inputs"] == nested_action["inputs"]
-    assert root_action["outputs"] == nested_action["outputs"]
-    assert root_action["runs"] == nested_action["runs"]
+    assert root_action["name"] == "Crossfire Wave64 & ROCm Audit"
+    assert "branding" in root_action
+    assert root_action["branding"]["icon"] == "shield"
+    assert root_action["branding"]["color"] == "red"
+    assert root_action["runs"]["using"] == "composite"
 
 
 def test_pre_commit_hooks_yaml_exposes_crossfire_audit() -> None:

@@ -45,7 +45,10 @@ class TestWave64Rules:
         )
         findings = [f for f in audit_source(src) if f.rule_id == "CF-W64-001"]
         lines = {f.line for f in findings}
-        assert all(f.severity == "error" for f in findings)
+        # Line 3 (__shared__ float shared[32]) is a warning; all lane/warp math lines are errors
+        assert all(
+            f.severity == ("warning" if f.line == 3 else "error") for f in findings
+        )
         assert {1, 3, 5, 6, 7, 8}.issubset(lines)
 
     def test_cf_w64_001_negative_cases(self):
@@ -700,8 +703,9 @@ class TestNewWave64AndDomainRules:
         all_t = [f for f in audit_source(src, "tex.cu", target="all") if f.rule_id == "CF-CDNA-001"]
         rdna = [f for f in audit_source(src, "tex.cu", target="rdna") if f.rule_id == "CF-CDNA-001"]
 
-        assert len(cdna) >= 2 and all(f.severity == "error" for f in cdna)
-        assert len(all_t) >= 2 and all(f.severity == "warning" for f in all_t)
+        assert len(cdna) == 1 and cdna[0].severity == "error"
+        assert "related texture/surface reference" in cdna[0].message
+        assert len(all_t) == 1 and all_t[0].severity == "warning"
         assert rdna == []
 
     def test_cf_arch_001_hopper_and_async_copy(self):

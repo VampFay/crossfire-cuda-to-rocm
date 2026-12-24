@@ -16,7 +16,7 @@ Crossfire is a CUDA-to-ROCm portability toolkit combining a **zero-GPU Wave64 st
 
 | Component | Status | Notes |
 |---|---|---|
-| **Wave64 Static Auditor & `crossfire audit` CLI / GitHub Action** | **CI-Ready** | Zero GPU, zero API keys, deterministic AST + regex rules, SARIF 2.1.0 |
+| **Wave64 Static Auditor & `crossfire audit` CLI / GitHub Action** | **Porting Scanner & Triage** | Zero GPU, zero API keys, deterministic AST + regex rules, SARIF 2.1.0, optional `--compile-commands` build-aware mode |
 | **Multi-Provider LLM Agent (`crossfire port`)** | **Beta** | End-to-end mocked/stubbed test suite passes; live ROCm hardware CI pending |
 | **Ephemeral Docker ROCm Sandbox (`crossfire verify` / API)** | **Beta** | Hardened `docker run --rm` invocation tested; requires live AMD ROCm 7.2 host for execution |
 
@@ -29,7 +29,7 @@ See the full reproducible report in [benchmarks/BENCHMARKS.md](https://github.co
 | Benchmark Suite | Scope | Verified Result |
 |---|---|---|
 | **Labeled Ground-Truth Accuracy Corpus** (`run_accuracy_benchmark.py`) | 48 self-contained CUDA/C++ cases (33 positive, 15 negative controls) across all 16 rules (`cdna` & `rdna`) | **Precision `1.0000`**, **Recall `1.0000`**, **F1 `1.0000`**, **FPR `0.0000`** (`34 TP`, `0 FP`, `0 FN`, `734 TN`) |
-| **50-Finding Manual OSS Precision Audit** (`vllm`, `faiss`, `cutlass`, `flash-attn`, `bitsandbytes`) | 50 sampled `--target cdna` findings (10/repo) checked against surrounding `#if` guards | **42/50 TP (`84.0%`)** initial -> **50/50 TP (`100.0%` in-sample post-fix precision)** after `BNB_HIP`/`USE_AMD_ROCM`/`__GFX9__`/`ROCM_VERSION` fixes (out-of-sample audit pending) |
+| **Out-of-Sample 100-Error Manual Precision Audit (`v1.0.1` baseline)** (`TensorRT-LLM`, `DeepSpeed`, `TransformerEngine`, `FBGEMM`, `instant-ngp`) | 100 deterministically sampled `severity=error` findings (`seed=20261224`, `--target cdna`) across 5 untouched CUDA repos | **72/100 (`72.0%`, 95% CI `[62.5%, 79.9%]`)** strict HIP-live precision / **72/80 (`90.0%`, 95% CI `[81.5%, 94.8%]`)** on non-vendored kernel code (excl. 20 vendored `cuda_ptx.h` `__libcuda_ptx_isa` guards; fresh post-`v1.0.2` re-audit pending) |
 | **Head-to-Head vs `rocm-check` `0.2.1`** (`run_competitor_benchmark.py`) | Same 48-case kernel/build corpus (33 pos, 15 neg) | Hazard-specific recall: **Crossfire `33/33` (`100%`, `0/15` FPR)** vs **`rocm-check` `1/33` (`3.0%`)** (`14/15` `any_finding` FPR) |
 | **10-Repo OSS CUDA Sweep** (`run_oss_benchmark.py`) | `llama.cpp`, `flash-attention`, `bitsandbytes`, `faiss`, `vllm`, `xformers`, `pytorch/vision`, `cutlass`, `cupy`, `whisper.cpp` (**1,792 files**, **522,021 LOC**) | **1,159 findings** (`--target cdna`, `24.24s`) / **594 findings** (`--target rdna`, `24.90s`) |
 | **ROCm `hipcc` CI Compilation** ([`hipcc_compile_results.json`](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/benchmarks/hipcc_compile_results.json)) | 23 samples in `samples/cuda/` compiled with ROCm 7.2.4 `hipcc` (`gfx942` & `gfx1100`) | **17/23 compiled** on both `gfx942` & `gfx1100` (`4/23` missing optional lib, `2/23` `hipcc` errors — **2/2 `gfx942` errors caught statically**) |
@@ -102,7 +102,7 @@ crossfire audit ./src --baseline crossfire-baseline.json --fail-on error
 
 ## GitHub Action (Zero GPU)
 
-Add automated PR annotations and SARIF uploads to any CUDA repository using [.github/actions/audit/action.yml](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/.github/actions/audit/action.yml) (use `fetch-depth: 0` when auto-detecting changed files so `git diff` does not fail on shallow clones, and pin a release tag or commit SHA rather than `@main`):
+Add automated PR annotations and SARIF uploads to any CUDA repository using [action.yml](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/action.yml) (use `fetch-depth: 0` when auto-detecting changed files so `git diff` does not fail on shallow clones, and pin a release tag or commit SHA rather than `@main`):
 
 ```yaml
 name: CUDA Portability Audit
@@ -222,7 +222,7 @@ src/crossfire/
 
 samples/cuda/         # 23 CUDA programs (including Wave64 non-pow2 & 64-bit ballot cases)
 samples/baselines/    # Analytical baseline fixtures
-.github/actions/audit # Zero-GPU composite GitHub Action
+action.yml            # Zero-GPU composite GitHub Action (Marketplace root)
 ```
 
 ---

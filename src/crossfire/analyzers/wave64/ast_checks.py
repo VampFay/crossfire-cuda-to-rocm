@@ -79,7 +79,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
         False,
     ),
     (
-        re.compile(rf"{_EXPR_LHS}\s*&\s*(?P<op>31|0x1[fF])\b"),
+        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*&\s*(?P<op>31|0x1[fF])\b"),
         "Bitwise lane extraction `& 31` assumes 32-thread warps.",
         (
             "If computing a warp lane, use `tid & (warpSize - 1)` or `tid % warpSize` so all 64 lanes "
@@ -88,7 +88,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
         True,
     ),
     (
-        re.compile(rf"{_EXPR_LHS}\s*%\s*(?P<op>32)\b"),
+        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*%\s*(?P<op>32)\b"),
         "Modulo `% 32` assumes 32-thread warps.",
         (
             "If computing a warp lane, replace `% 32` with `% warpSize` "
@@ -97,7 +97,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
         True,
     ),
     (
-        re.compile(rf"{_EXPR_LHS}\s*>>\s*(?P<op>5)\b"),
+        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*>>\s*(?P<op>5)\b"),
         "Bitshift `>> 5` divides by 32 and assumes Wave32 warp IDs.",
         (
             "If computing a warp ID, replace `>> 5` with `/ warpSize` (or `(warpSize == 64 ? 6 : 5)`); "
@@ -151,6 +151,17 @@ _W64_002_ACTIVEMASK_RE = re.compile(
     rf"(?:__activemask\s*\(\s*\)[^;\n]*(?P<mask1>{_MASK_32_EXPR})"
     rf"|(?P<mask2>{_MASK_32_EXPR})[^;\n]*__activemask\s*\(\s*\))"
 )
+_W64_002_MASK_VAR_DEF_RE = re.compile(
+    rf"(?:#\s*define\s+(?P<mname>[A-Za-z_]\w*)\s+\(?\s*(?P<mval>{_MASK_32_EXPR})\s*\)?(?!\w)"
+    rf"|\b(?P<vname>[A-Za-z_]\w*)\s*=\s*(?:\([^)]+\)\s*)?(?P<vval>{_MASK_32_EXPR})(?![0-9A-Fa-f_]|u?ll\b|LL\b))"
+)
+_W64_002_SYNC_VAR_CALL_RE = re.compile(
+    rf"\b{_WARP_SYNC_FN}\s*\(\s*(?:\([^)]+\)\s*)?(?P<mvar>[A-Za-z_]\w*)\s*,"
+)
+_TILE_DIM_CONST_NAME_RE = re.compile(
+    r"(?:^|_)TILE(?:_|$)|(?:^|_)BLOCK_?(?:M|N|K|DIM|SIZE|X|Y)(?:_|$)",
+    re.IGNORECASE,
+)
 
 _W64_003_DECL_RE = re.compile(
     rf"\b(?P<decl>{_TYPE_32BIT})\s+[A-Za-z_]\w*\s*=\s*"
@@ -170,6 +181,9 @@ _W64_004_LT32_LOOP_RE = re.compile(
 )
 _W64_004_WHILE_LT32_RE = re.compile(
     r"\bwhile\s*\([^)\n]*?(?:<\s*32|<=\s*16|<=\s*31)[uU]?\b[^)\n]*\)"
+)
+_W64_004_SHIFT_LOOP_RE = re.compile(
+    r"\b(?:for\s*\([^;\n]*;\s*|while\s*\(\s*)(?P<var>[A-Za-z_]\w*)\s*(?:<\s*5|<=\s*4)[uU]?\b[^)\n]*\)"
 )
 _ANY_CONST_32_MACRO_RE = re.compile(
     r"#\s*define\s+(?P<name>[A-Za-z_]\w*)\s+\(?\s*32[uU]?\s*\)?\s*(?://.*|/\*.*\*/)?$",
@@ -932,6 +946,8 @@ def _run_regex_audit(
 
     # CF-W64-001: Hardcoded warp size 32 / lane math (bit-math requires GPU warp/thread idents)
     for pattern, msg, suggestion, needs_device in _W64_001_PATTERNS:
+        is_shared_32_arr = "1D per-warp shared-memory array" in msg
+        rule_sev: Severity = "warning" if is_shared_32_arr else "error"
         for m in pattern.finditer(code_only):
             offset = m.start("op") if "op" in m.groupdict() else m.start()
             line, col = line_index.from_char_offset(offset)
@@ -941,6 +957,15 @@ def _run_regex_audit(
                     continue
                 if _is_bitpacking_32bit_line(line_txt):
                     continue
+                if "lhs" in m.groupdict() and m.group("lhs") is not None:
+                    lhs_txt = m.group("lhs")
+                    assign_lhs = line_txt.split("=", 1)[0] if "=" in line_txt else ""
+                    if not (
+                        _GPU_IDENT_RE.search(lhs_txt)
+                        or _WARP_OR_LANE_IDENT_RE.search(lhs_txt)
+                        or _WARP_OR_LANE_IDENT_RE.search(assign_lhs)
+                    ):
+                        continue
                 if "shared" in msg.lower():
                     if line not in device_lines and not _GPU_IDENT_RE.search(line_txt):
                         continue
@@ -951,7 +976,7 @@ def _run_regex_audit(
                 seen,
                 line_index,
                 rule_id="CF-W64-001",
-                severity="error",
+                severity=rule_sev,
                 filename=filename,
                 line=line,
                 column=col,
@@ -967,6 +992,8 @@ def _run_regex_audit(
     for pat in (_ANY_CONST_32_MACRO_RE, _ANY_CONST_32_DECL_RE):
         for cm in pat.finditer(code_only):
             cname = cm.group("name")
+            if _TILE_DIM_CONST_NAME_RE.search(cname):
+                continue
             c_line, c_col = line_index.from_char_offset(cm.start())
             if c_line in cuda_only_lines:
                 continue
@@ -1091,6 +1118,41 @@ def _run_regex_audit(
             ignore_rules=ignore_rules,
             cuda_only_lines=cuda_only_lines,
         )
+    mask32_vars: dict[str, str] = {}
+    for mm in _W64_002_MASK_VAR_DEF_RE.finditer(code_only):
+        m_line, _ = line_index.from_char_offset(mm.start())
+        if m_line in cuda_only_lines:
+            continue
+        vname = mm.group("mname") or mm.group("vname")
+        vval = (mm.group("mval") or mm.group("vval") or "").strip()
+        if vname and vval:
+            mask32_vars[vname] = vval
+    if mask32_vars:
+        for cm in _W64_002_SYNC_VAR_CALL_RE.finditer(code_only):
+            mvar = cm.group("mvar")
+            if mvar not in mask32_vars:
+                continue
+            line, col = line_index.from_char_offset(cm.start("mvar"))
+            if any(f.rule_id == "CF-W64-002" and f.line == line for f in findings):
+                continue
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-W64-002",
+                severity="error",
+                filename=filename,
+                line=line,
+                column=col,
+                message=(
+                    f"32-bit active mask variable `{mvar}` (`{mask32_vars[mvar]}`) in warp primitive "
+                    "excludes lanes 32-63 on Wave64."
+                ),
+                suggestion=_RULE_CATALOG["CF-W64-002"]["help"],
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
 
     # CF-W64-003: 32-bit declaration / cast storing __ballot / __ballot_sync / __activemask
     for m in _W64_003_DECL_RE.finditer(code_only):
@@ -1265,6 +1327,53 @@ def _run_regex_audit(
                 cuda_only_lines=cuda_only_lines,
             )
 
+    for m in _W64_004_SHIFT_LOOP_RE.finditer(code_only):
+        line, col = line_index.from_char_offset(m.start())
+        if any(f.rule_id == "CF-W64-004" and f.line == line for f in findings):
+            continue
+        loop_var = m.group("var")
+        tail = code_only[m.end() :]
+        body_snippet = tail[:300]
+        brace_idx = tail.find("{")
+        semi_idx = tail.find(";")
+        if brace_idx != -1 and (semi_idx == -1 or brace_idx < semi_idx):
+            depth = 0
+            for idx, ch in enumerate(tail[brace_idx:], start=brace_idx):
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        body_snippet = tail[brace_idx : idx + 1]
+                        break
+        elif semi_idx != -1:
+            body_snippet = tail[: semi_idx + 1]
+        shift_stride_re = re.compile(
+            rf"\b__shfl(?:_(?:up|down|xor))?(?:_sync)?\s*\([^;\n]*1[uU]?\s*<<\s*\(?[^;\n)]*\b{re.escape(loop_var)}\b"
+        )
+        if shift_stride_re.search(body_snippet):
+            _add_finding(
+                findings,
+                seen,
+                line_index,
+                rule_id="CF-W64-004",
+                severity="error",
+                filename=filename,
+                line=line,
+                column=col,
+                message=(
+                    f"Warp-shuffle shift loop (`{loop_var} < 5` / `<= 4` with `1 << {loop_var}`) "
+                    "stops at stride 16 and misses stride 32 on Wave64."
+                ),
+                suggestion=(
+                    "Iterate up to `warpSize` (e.g. `for (int off = 1; off < warpSize; off <<= 1)` "
+                    "or `off = warpSize / 2; off > 0; off >>= 1`)."
+                ),
+                suppressed_lines=suppressed_lines,
+                ignore_rules=ignore_rules,
+                cuda_only_lines=cuda_only_lines,
+            )
+
     unrolled_16 = _UNROLLED_SHFL_16_RE.search(code_only)
     if unrolled_16 is not None and not _UNROLLED_SHFL_32_RE.search(code_only):
         line, col = line_index.from_char_offset(unrolled_16.start())
@@ -1394,11 +1503,52 @@ def _run_regex_audit(
                 cuda_only_lines=cuda_only_lines,
             )
 
-    # CF-CDNA-001: Hardware texture/surface calls (error on cdna, warning on all, skipped on rdna)
-    if target != "rdna":
+    # CF-CDNA-001: Hardware texture/surface calls grouped per enclosing function/scope
+    if target != "rdna" and "CF-CDNA-001" not in ignore_rules:
         cdna_sev: Severity = "error" if target == "cdna" else "warning"
+        func_spans: list[tuple[int, int]] = []
+        if parsed_tree is not None:
+            _src_b, _tree = parsed_tree
+            _stack = [_tree.root_node]
+            while _stack:
+                _n = _stack.pop()
+                if _n.type == "function_definition":
+                    func_spans.append((_n.start_point[0] + 1, _n.end_point[0] + 1))
+                else:
+                    _stack.extend(_n.children)
+            func_spans.sort()
+
+        def _cdna_scope_key(ln: int) -> int:
+            for idx_s, (s_lo, s_hi) in enumerate(func_spans, start=1):
+                if s_lo <= ln <= s_hi:
+                    return idx_s
+            return 0
+
+        def _cdna_priority(tok: str) -> int:
+            if tok.startswith(("tex", "surf")):
+                return 0
+            if "Create" in tok or "Bind" in tok:
+                return 1
+            return 2
+
+        grouped_cdna: dict[int, list[tuple[int, int, str]]] = {}
         for m in _CDNA_TEXTURE_RE.finditer(code_only):
             line, col = line_index.from_char_offset(m.start())
+            if line in suppressed_lines or line in cuda_only_lines:
+                continue
+            scope_k = _cdna_scope_key(line)
+            grouped_cdna.setdefault(scope_k, []).append((line, col, m.group(0)))
+
+        for _scope_k, items in sorted(grouped_cdna.items(), key=lambda kv: kv[1][0][0]):
+            best_line, best_col, best_tok = min(
+                items, key=lambda it: (_cdna_priority(it[2]), it[0], it[1])
+            )
+            extra = len(items) - 1
+            extra_note = (
+                f" (+{extra} related texture/surface reference{'s' if extra != 1 else ''} in this scope)"
+                if extra > 0
+                else ""
+            )
             _add_finding(
                 findings,
                 seen,
@@ -1406,10 +1556,10 @@ def _run_regex_audit(
                 rule_id="CF-CDNA-001",
                 severity=cdna_sev,
                 filename=filename,
-                line=line,
-                column=col,
+                line=best_line,
+                column=best_col,
                 message=(
-                    f"Hardware texture/image construct `{m.group(0)}` is unsupported on "
+                    f"Hardware texture/image construct `{best_tok}`{extra_note} is unsupported on "
                     "AMD CDNA GPUs (`__HIP_NO_IMAGE_SUPPORT == 1`)."
                 ),
                 suggestion=_RULE_CATALOG["CF-CDNA-001"]["help"],

@@ -93,7 +93,7 @@ class TestVsCodeProblemMatcher:
 
 class TestGitHubActionPrComment:
     def test_action_yml_defines_comment_pr_inputs_and_step(self):
-        action_path = REPO_ROOT / ".github" / "actions" / "audit" / "action.yml"
+        action_path = REPO_ROOT / "action.yml"
         content = action_path.read_text(encoding="utf-8")
         assert "comment-pr:" in content
         assert "github-token:" in content
