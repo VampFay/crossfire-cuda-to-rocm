@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from types import TracebackType
+from typing import Any, Self, TypeVar
 
 
 @dataclass(frozen=True)
@@ -37,3 +41,36 @@ class BaseModelClient(ABC):
             Immutable ModelResponse containing translated code and call metadata.
         """
         ...
+
+    async def aclose(self) -> None:
+        """Close underlying network resources (no-op by default)."""
+        return
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+
+_ClientT = TypeVar("_ClientT", bound=Any)
+
+
+@asynccontextmanager
+async def managed_client(client: _ClientT) -> AsyncIterator[_ClientT]:
+    """Use ``client`` as an async context manager, falling back to ``aclose()`` for duck-typed mocks."""
+    if hasattr(client, "__aenter__") and hasattr(client, "__aexit__"):
+        async with client as managed:
+            yield managed
+        return
+    try:
+        yield client
+    finally:
+        aclose = getattr(client, "aclose", None)
+        if callable(aclose):
+            await aclose()
