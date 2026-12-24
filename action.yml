@@ -1,0 +1,344 @@
+name: "Crossfire Wave64 & ROCm Audit"
+description: "Audit CUDA (.cu/.cuh) files for AMD Wave64 and ROCm portability hazards with zero GPU required."
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  path:
+    description: "File or directory to audit. When omitted, audits changed .cu/.cuh files in the PR or commit."
+    required: false
+    default: ""
+  fail-on:
+    description: "Minimum severity to fail the check (error, warning, none)."
+    required: false
+    default: "error"
+  target:
+    description: "Target AMD GPU family (cdna, rdna, or all)."
+    required: false
+    default: "all"
+  sarif-file:
+    description: "Optional output path for SARIF 2.1.0 report (for github/codeql-action/upload-sarif)."
+    required: false
+    default: ""
+  python-version:
+    description: "Python version to install."
+    required: false
+    default: "3.11"
+  install-from:
+    description: "Optional pip package/path override (defaults to local crossfire-rocm repo if present, else crossfire-rocm)."
+    required: false
+    default: ""
+  baseline:
+    description: "Optional path to a crossfire audit JSON baseline; suppress pre-existing findings so CI only fails on new debt."
+    required: false
+    default: ""
+  comment-pr:
+    description: "Post or update a compact findings summary table as a PR comment (requires pull-requests: write)."
+    required: false
+    default: "false"
+  github-token:
+    description: "GitHub token used to post PR summary comments when comment-pr is true."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  sarif-file:
+    description: "Path to the written SARIF file, if requested and generated."
+    value: ${{ steps.audit.outputs.sarif-file }}
+  findings-count:
+    description: "Total number of findings reported by crossfire audit."
+    value: ${{ steps.audit.outputs.findings-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install crossfire-rocm
+      shell: bash
+      env:
+        INPUT_INSTALL_FROM: ${{ inputs.install-from }}
+      run: |
+        set -euo pipefail
+        if [ -n "$INPUT_INSTALL_FROM" ]; then
+          if [[ "$INPUT_INSTALL_FROM" == -* ]]; then
+            echo "::error::Invalid install-from value (must not start with '-')." >&2
+            exit 1
+          fi
+          python -m pip install --no-cache-dir "$INPUT_INSTALL_FROM"
+        elif [ -f "pyproject.toml" ] && grep -q 'name = "crossfire-rocm"' pyproject.toml; then
+          python -m pip install --no-cache-dir .
+        else
+          python -m pip install --no-cache-dir crossfire-rocm
+        fi
+
+    - name: Run Crossfire Wave64 audit
+      id: audit
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+        BEFORE_SHA: ${{ github.event.before }}
+        CURRENT_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+
+        declare -a TARGETS=()
+        if [ -n "$INPUT_PATH" ]; then
+          TARGETS=("$INPUT_PATH")
+        else
+          CHANGED=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
+            if ! git fetch --no-tags --depth=1 origin "$BASE_REF"; then
+              echo "::error::Failed to fetch base ref 'origin/${BASE_REF}'. Ensure actions/checkout uses 'fetch-depth: 0' or pass the 'path' input explicitly." >&2
+              exit 1
+            fi
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- '*.cu' '*.cuh'); then
+              echo "::error::git diff against 'origin/${BASE_REF}...HEAD' failed (likely shallow clone missing merge base). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
+              exit 1
+            fi
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "${BEFORE_SHA}..${CURRENT_SHA}" -- '*.cu' '*.cuh'); then
+              echo "::error::git diff '${BEFORE_SHA}..${CURRENT_SHA}' failed (likely shallow clone missing base commit). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
+              exit 1
+            fi
+          else
+            if ! git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              echo "::error::Cannot determine changed files from shallow clone (HEAD~1 unavailable). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
+              exit 1
+            fi
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB HEAD~1 HEAD -- '*.cu' '*.cuh'); then
+              echo "::error::git diff 'HEAD~1 HEAD' failed. Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
+              exit 1
+            fi
+          fi
+
+          while IFS= read -r file; do
+            if [ -n "$file" ] && [ -f "$file" ]; then
+              TARGETS+=("$file")
+            fi
+          done <<< "$CHANGED"
+        fi
+
+        if [ ${#TARGETS[@]} -eq 0 ]; then
+          echo "No changed .cu/.cuh files to audit."
+          echo "findings-count=0" >> "$GITHUB_OUTPUT"
+          echo "sarif-file=" >> "$GITHUB_OUTPUT"
+          echo "report-file=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        REPORT_DIR="${RUNNER_TEMP:-/tmp}"
+        JSON_REPORT="${REPORT_DIR}/crossfire-audit-report.json"
+
+        declare -a BASELINE_ARGS=()
+        if [ -n "$INPUT_BASELINE" ]; then
+          BASELINE_ARGS=(--baseline "$INPUT_BASELINE")
+        fi
+
+        crossfire audit --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format json --output "$JSON_REPORT" --fail-on none -- "${TARGETS[@]}"
+        {
+          echo "report-file<<CROSSFIRE_REPORT_EOF"
+          printf '%s\n' "$JSON_REPORT"
+          echo "CROSSFIRE_REPORT_EOF"
+        } >> "$GITHUB_OUTPUT"
+
+        if [ -n "$INPUT_SARIF_FILE" ]; then
+          crossfire audit --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format sarif --output "$INPUT_SARIF_FILE" --fail-on none -- "${TARGETS[@]}"
+          {
+            echo "sarif-file<<CROSSFIRE_SARIF_EOF"
+            printf '%s\n' "$INPUT_SARIF_FILE"
+            echo "CROSSFIRE_SARIF_EOF"
+          } >> "$GITHUB_OUTPUT"
+        else
+          echo "sarif-file=" >> "$GITHUB_OUTPUT"
+        fi
+
+        JSON_REPORT_PATH="$JSON_REPORT" python - <<'PY'
+        import json
+        import os
+        import sys
+
+        report_path = os.environ["JSON_REPORT_PATH"]
+        fail_on = os.environ.get("INPUT_FAIL_ON", "error").lower()
+        gh_output = os.environ.get("GITHUB_OUTPUT")
+
+        with open(report_path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+
+        findings = raw.get("findings", []) if isinstance(raw, dict) else raw
+        if not isinstance(findings, list):
+            findings = []
+
+        if gh_output:
+            with open(gh_output, "a", encoding="utf-8") as out:
+                out.write(f"findings-count={len(findings)}\n")
+
+        def esc_prop(val: str) -> str:
+            return (
+                val.replace("%", "%25")
+                .replace("\r", "%0D")
+                .replace("\n", "%0A")
+                .replace(":", "%3A")
+                .replace(",", "%2C")
+            )
+
+        def esc_msg(val: str) -> str:
+            return val.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+        error_count = 0
+        warning_count = 0
+
+        for item in findings:
+            severity = str(item.get("severity", "warning")).lower()
+            if severity == "error":
+                level = "error"
+                error_count += 1
+            elif severity == "warning":
+                level = "warning"
+                warning_count += 1
+            else:
+                level = "notice"
+
+            props = []
+            file_path = item.get("file")
+            if file_path:
+                props.append(f"file={esc_prop(str(file_path))}")
+            line = item.get("line")
+            if line:
+                props.append(f"line={int(line)}")
+            col = item.get("column")
+            if col:
+                props.append(f"col={int(col)}")
+            rule_id = item.get("rule_id")
+            if rule_id:
+                props.append(f"title={esc_prop(str(rule_id))}")
+
+            message = str(item.get("message", "")).strip()
+            suggestion = str(item.get("suggestion", "")).strip()
+            full_msg = f"{message} Suggestion: {suggestion}" if suggestion else message
+
+            prop_str = f" {','.join(props)}" if props else ""
+            print(f"::{level}{prop_str}::{esc_msg(full_msg)}")
+
+        if fail_on == "error" and error_count > 0:
+            sys.exit(1)
+        if fail_on == "warning" and (error_count > 0 or warning_count > 0):
+            sys.exit(1)
+        PY
+
+    - name: Post PR summary comment
+      if: always() && inputs.comment-pr == 'true' && github.event_name == 'pull_request' && steps.audit.outputs.report-file != ''
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        INPUT_TARGET: ${{ inputs.target }}
+        JSON_REPORT_PATH: ${{ steps.audit.outputs.report-file }}
+      run: |
+        set -euo pipefail
+        python - <<'PY'
+        import html
+        import json
+        import os
+        import urllib.error
+        import urllib.request
+
+        MARKER = "<!-- crossfire-wave64-audit -->"
+        MAX_ROWS = 25
+
+        report_path = os.environ.get("JSON_REPORT_PATH", "")
+        token = os.environ.get("GITHUB_TOKEN", "")
+        repo = os.environ.get("GITHUB_REPOSITORY", "")
+        pr_head_repo = os.environ.get("PR_HEAD_REPO", "")
+        pr_number = os.environ.get("PR_NUMBER", "")
+        target = os.environ.get("INPUT_TARGET", "all")
+
+        if pr_head_repo and repo and pr_head_repo != repo:
+            print("::notice::Skipping PR summary comment on forked pull request (read-only GITHUB_TOKEN).")
+            raise SystemExit(0)
+
+        if not (report_path and os.path.isfile(report_path) and token and repo and pr_number):
+            raise SystemExit(0)
+
+        with open(report_path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+
+        findings = raw.get("findings", []) if isinstance(raw, dict) else raw
+        if not isinstance(findings, list):
+            findings = []
+
+        errors = sum(1 for f in findings if str(f.get("severity", "")).lower() == "error")
+        warnings = sum(1 for f in findings if str(f.get("severity", "")).lower() == "warning")
+        infos = len(findings) - errors - warnings
+
+        def esc_md(text: str) -> str:
+            cleaned = str(text).replace("\r", " ").replace("\n", " ").strip()
+            return html.escape(cleaned, quote=False).replace("|", "\\|").replace("`", "\\`")
+
+        lines = [
+            MARKER,
+            "### Crossfire Wave64 & ROCm Audit",
+            "",
+            f"**Target:** `{target}` | **Errors:** `{errors}` | **Warnings:** `{warnings}` | **Info:** `{infos}`",
+            "",
+        ]
+
+        if not findings:
+            lines.append("No Wave64 or ROCm portability hazards found in the audited CUDA files.")
+        else:
+            lines.extend([
+                "| Severity | Rule | Location | Message |",
+                "| --- | --- | --- | --- |",
+            ])
+            for item in findings[:MAX_ROWS]:
+                sev = esc_md(str(item.get("severity", "warning")).upper())
+                rule = esc_md(item.get("rule_id", ""))
+                loc = esc_md(f"{item.get('file', '')}:{item.get('line', 0)}:{item.get('column', 0)}")
+                msg = esc_md(item.get("message", ""))
+                lines.append(f"| `{sev}` | `{rule}` | `{loc}` | {msg} |")
+            if len(findings) > MAX_ROWS:
+                lines.extend(["", f"_... and {len(findings) - MAX_ROWS} more finding(s). Check workflow annotations or SARIF output for the full list._"])
+
+        body = "\n".join(lines) + "\n"
+        api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+            "User-Agent": "crossfire-audit-action",
+        }
+
+        def gh_request(method: str, url: str, payload: dict | None = None):
+            data = json.dumps(payload).encode("utf-8") if payload is not None else None
+            req = urllib.request.Request(url, data=data, headers=headers, method=method)
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        try:
+            list_url = f"{api_base}/repos/{repo}/issues/{pr_number}/comments?per_page=100"
+            comments = gh_request("GET", list_url)
+            existing_id = next(
+                (c["id"] for c in comments if isinstance(c, dict) and MARKER in str(c.get("body", ""))),
+                None,
+            )
+            if existing_id is not None:
+                gh_request("PATCH", f"{api_base}/repos/{repo}/issues/comments/{existing_id}", {"body": body})
+            else:
+                gh_request("POST", f"{api_base}/repos/{repo}/issues/{pr_number}/comments", {"body": body})
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError) as exc:
+            print(f"::warning::Could not post Crossfire PR summary comment (ensure 'pull-requests: write' permission): {exc}")
+        PY
