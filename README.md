@@ -28,8 +28,7 @@ See the full reproducible report in [benchmarks/BENCHMARKS.md](https://github.co
 
 | Benchmark Suite | Scope | Verified Result |
 |---|---|---|
-| **Labeled Ground-Truth Accuracy Corpus** (`run_accuracy_benchmark.py`) | 48 self-contained CUDA/C++ cases (33 positive, 15 negative controls) across all 16 rules (`cdna` & `rdna`) | **Precision `1.0000`**, **Recall `1.0000`**, **F1 `1.0000`**, **FPR `0.0000`** (`34 TP`, `0 FP`, `0 FN`, `734 TN`) |
-| **Out-of-Sample 100-Error Manual Precision Audit (`v1.0.1` baseline)** (`TensorRT-LLM`, `DeepSpeed`, `TransformerEngine`, `FBGEMM`, `instant-ngp`) | 100 deterministically sampled `severity=error` findings (`seed=20261224`, `--target cdna`) across 5 untouched CUDA repos | **72/100 (`72.0%`, 95% CI `[62.5%, 79.9%]`)** strict HIP-live precision / **72/80 (`90.0%`, 95% CI `[81.5%, 94.8%]`)** on non-vendored kernel code (excl. 20 vendored `cuda_ptx.h` `__libcuda_ptx_isa` guards; fresh post-`v1.0.2` re-audit pending) |
+| **Synthetic Rule-Regression Corpus** (`run_accuracy_benchmark.py`) | 48 self-contained CUDA/C++ regression cases (33 positive, 15 negative controls) across all 16 rules (`cdna` & `rdna`) | **33/33 positive, 0/15 false positives** on synthetic fixtures (out-of-sample holdout audit pending committed labeled dataset) |
 | **Head-to-Head vs `rocm-check` `0.2.1`** (`run_competitor_benchmark.py`) | Same 48-case kernel/build corpus (33 pos, 15 neg) | Hazard-specific recall: **Crossfire `33/33` (`100%`, `0/15` FPR)** vs **`rocm-check` `1/33` (`3.0%`)** (`14/15` `any_finding` FPR) |
 | **10-Repo OSS CUDA Sweep** (`run_oss_benchmark.py`) | `llama.cpp`, `flash-attention`, `bitsandbytes`, `faiss`, `vllm`, `xformers`, `pytorch/vision`, `cutlass`, `cupy`, `whisper.cpp` (**1,792 files**, **522,021 LOC**) | **1,159 findings** (`--target cdna`, `24.24s`) / **594 findings** (`--target rdna`, `24.90s`) |
 | **ROCm `hipcc` CI Compilation** ([`hipcc_compile_results.json`](https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/benchmarks/hipcc_compile_results.json)) | 23 samples in `samples/cuda/` compiled with ROCm 7.2.4 `hipcc` (`gfx942` & `gfx1100`) | **17/23 compiled** on both `gfx942` & `gfx1100` (`4/23` missing optional lib, `2/23` `hipcc` errors — **2/2 `gfx942` errors caught statically**) |
@@ -62,7 +61,7 @@ pip install "crossfire-rocm[server]"   # FastAPI backend, Web UI, Redis/RQ worke
 pip install "crossfire-rocm[rag]"      # ChromaDB + sentence-transformers RAG retriever
 ```
 
-Emit SARIF 2.1.0 for GitHub Code Scanning, target AMD CDNA (`--target cdna`) or RDNA Wave32 (`--target rdna`, skipping Wave64-only `CF-W64-001`..`006`), or suppress rules via `// crossfire-ignore` / `[tool.crossfire]`:
+Emit SARIF 2.1.0 for GitHub Code Scanning, target Wave64 AMD CDNA 1–4 (`--target cdna`: MI200/MI300/MI350) or Wave32 RDNA & CDNA 5 (`--target rdna`: RX/MI450+, skipping Wave64-only `CF-W64-001`..`006`), or suppress rules via `// crossfire-ignore` / `[tool.crossfire]`. Incomplete scans (unreadable/crashing files or empty selection) emit `CF-SCAN-001` and exit `4` even under `--fail-on none`. Known static-analysis limits: `#ifndef X / #define X 0` default macros and partial `compile_commands.json` coverage are not yet tracked as unknown/skipped.
 
 ```bash
 crossfire audit samples/cuda/ --target cdna --format terminal

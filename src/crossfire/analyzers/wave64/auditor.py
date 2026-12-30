@@ -27,6 +27,7 @@ from crossfire.analyzers.wave64.rules import (
     _TARGET_FILENAMES,
     _TARGET_SUFFIXES,
     _W64_CDNA_ONLY_RULES,
+    SCAN_INCOMPLETE_RULE,
     AuditFinding,
     TargetArch,
     _is_build_file,
@@ -39,9 +40,6 @@ _HEADER_SUFFIXES: frozenset[str] = frozenset({".h", ".hpp", ".cuh", ".hxx"})
 _INCLUDE_LINE_RE = re.compile(r'^\s*#\s*include\s+["<]([^">]+)[">]')
 _HIP_CMD_RE = re.compile(r"(?:\bhipcc\b|\bamdclang\b|-x\s+hip\b|-D\s*(?:USE_ROCM|__HIP_PLATFORM_AMD__)\b)")
 _NVCC_CMD_RE = re.compile(r"(?:\bnvcc\b|-x\s+cu\b)")
-_UNVERIFIED_HEADER_NOTE = (
-    " (header reachability unverified; pass --compile-commands for build-aware gating)"
-)
 
 
 def _extract_live_includes(text: str, *, target: TargetArch) -> list[str]:
@@ -244,6 +242,19 @@ def audit_source(
     return findings
 
 
+def _scan_failure(file: str, reason: str) -> AuditFinding:
+    return AuditFinding(
+        rule_id=SCAN_INCOMPLETE_RULE,
+        severity="error",
+        file=file,
+        line=1,
+        column=1,
+        snippet="",
+        message=f"Scan incomplete: {reason}.",
+        suggestion="Check paths, excludes and compile_commands.json, or report the file.",
+    )
+
+
 def audit_path(
     path: Path | str,
     *,
@@ -268,13 +279,17 @@ def audit_path(
         merged_excludes.extend(exclude)
 
     if target_path.is_file():
-        text = target_path.read_text(encoding="utf-8", errors="replace")
-        return audit_source(
-            text,
-            filename=target_path.as_posix(),
-            target=effective_target,
-            ignore_rules=merged_ignores,
-        )
+        try:
+            text = target_path.read_text(encoding="utf-8", errors="replace")
+            return audit_source(
+                text,
+                filename=target_path.as_posix(),
+                target=effective_target,
+                ignore_rules=merged_ignores,
+            )
+        except Exception as exc:  # noqa: BLE001
+            reason = f"{type(exc).__name__} while analysing file"
+            return [_scan_failure(target_path.as_posix(), reason)]
 
     root = target_path.resolve()
     cc_reachable: set[Path] | None = None
@@ -325,57 +340,20 @@ def audit_path(
 
     sorted_files = sorted(files_to_scan, key=lambda p: p.as_posix())
 
-    # Without compile_commands.json, track which headers are live-included by source files
-    live_included_headers: set[str] | None = None
-    if cc_reachable is None:
-        has_headers = any(p.suffix.lower() in _HEADER_SUFFIXES for p in sorted_files)
-        if has_headers:
-            live_included_headers = set()
-            for src_file in sorted_files:
-                if src_file.suffix.lower() in _HEADER_SUFFIXES or _is_build_file(src_file.name):
-                    continue
-                src_text = src_file.read_text(encoding="utf-8", errors="replace")
-                for inc in _extract_live_includes(src_text, target=effective_target):
-                    live_included_headers.add(inc)
-                    live_included_headers.add(Path(inc).name)
-
-    def _is_unverified_header(file_path: Path) -> bool:
-        if live_included_headers is None:
-            return False
-        if file_path.suffix.lower() not in _HEADER_SUFFIXES:
-            return False
-        rel_str = file_path.resolve().relative_to(root).as_posix()
-        if rel_str in live_included_headers or file_path.name in live_included_headers:
-            return False
-        # Also allow suffix match on relative include paths (e.g. "foo/bar.cuh")
-        return not any(
-            rel_str.endswith(f"/{inc}") or rel_str == inc for inc in live_included_headers
-        )
-
     def _audit_one(file_path: Path) -> list[AuditFinding]:
-        text = file_path.read_text(encoding="utf-8", errors="replace")
-        file_findings = audit_source(
-            text,
-            filename=file_path.as_posix(),
-            target=effective_target,
-            ignore_rules=merged_ignores,
-        )
-        if _is_unverified_header(file_path):
-            file_findings = [
-                replace(
-                    f,
-                    severity="warning",
-                    message=(
-                        f"{f.message}{_UNVERIFIED_HEADER_NOTE}"
-                        if _UNVERIFIED_HEADER_NOTE not in f.message
-                        else f.message
-                    ),
-                )
-                if f.severity == "error"
-                else f
-                for f in file_findings
-            ]
-        return file_findings
+        try:
+            text = file_path.read_text(encoding="utf-8", errors="replace")
+            return audit_source(
+                text,
+                filename=file_path.as_posix(),
+                target=effective_target,
+                ignore_rules=merged_ignores,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return [_scan_failure(file_path.as_posix(), f"{type(exc).__name__} while analysing file")]
+
+    if not any(not _is_build_file(p.name) for p in sorted_files):
+        return [_scan_failure(target_path.as_posix(), "no source files were selected for analysis")]
 
     all_findings: list[AuditFinding] = []
     workers = (

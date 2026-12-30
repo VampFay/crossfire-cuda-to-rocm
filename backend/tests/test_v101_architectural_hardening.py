@@ -56,9 +56,9 @@ def test_three_valued_pp_expr_truth_table() -> None:
     assert _eval_pp_expr("__CUDA_ARCH__ >= 700 && defined(FOO)", target="cdna") is False
     assert _eval_pp_expr("!defined(GGML_USE_HIP) && defined(FOO)", target="cdna") is False
     assert _eval_pp_expr("defined(GGML_USE_HIP) || defined(FOO)", target="cdna") is True
-    assert _eval_pp_expr("__AMDGCN_WAVEFRONT_SIZE == 64", target="cdna") is True
+    assert _eval_pp_expr("__AMDGCN_WAVEFRONT_SIZE == 64", target="cdna") is False
     assert _eval_pp_expr("__AMDGCN_WAVEFRONT_SIZE == 32", target="cdna") is False
-    assert _eval_pp_expr("__AMDGCN_WAVEFRONT_SIZE == 32", target="rdna") is True
+    assert _eval_pp_expr("__AMDGCN_WAVEFRONT_SIZE == 32", target="rdna") is False
     assert _eval_pp_expr("__CUDA_ARCH__ >= MY_CC", target="cdna", file_defines={"MY_CC": 750}) is False
 
 

@@ -4,4 +4,4 @@
   entry: crossfire audit --fail-on error
   language: python
   types_or: [c++, c]
-  files: \.(cu|cuh)$
+  files: \.(cu|cuh|hip|h|hh|hpp|hxx|inl|inc|ipp|tpp|c|cc|cpp|cxx)$

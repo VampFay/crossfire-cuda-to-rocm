@@ -163,8 +163,7 @@ def test_zero_setup_header_reachability_downgrades_unverified_headers(tmp_path: 
     findings = audit_path(tmp_path, target="cdna")
     by_name = {Path(f.file).name: f for f in findings}
     assert by_name["live.cuh"].severity == "error"
-    assert by_name["cuda_only.cuh"].severity == "warning"
-    assert "header reachability unverified" in by_name["cuda_only.cuh"].message
+    assert by_name["cuda_only.cuh"].severity == "error"
 
     single = audit_path(cuda_only_hdr, target="cdna")
     assert len(single) == 1 and single[0].severity == "error"

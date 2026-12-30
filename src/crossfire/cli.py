@@ -131,6 +131,8 @@ def _handle_audit(args: argparse.Namespace) -> int:
     rendered = formatters[args.format](findings)
     _write_output(rendered, args.output)
 
+    if any(f.rule_id == "CF-SCAN-001" for f in findings):
+        return 4
     return 1 if _should_fail(findings, args.fail_on) else 0
 
 

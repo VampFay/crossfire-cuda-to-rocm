@@ -260,7 +260,9 @@ _PP_TOKEN_RE = re.compile(
 
 def _eval_macro_defined(name: str, target: TargetArch) -> int | None:
     """Return 1 (defined), 0 (undefined), or None (unknown) for ``defined(name)`` on HIP."""
-    if name in _HIP_DEFINED_MACROS or name in ("__AMDGCN_WAVEFRONT_SIZE", "__AMDGCN_WAVEFRONT_SIZE__"):
+    if name in ("__AMDGCN_WAVEFRONT_SIZE", "__AMDGCN_WAVEFRONT_SIZE__"):
+        return 0
+    if name in _HIP_DEFINED_MACROS:
         return 1
     if name in _CUDA_UNDEFINED_MACROS or _CUDA_MMA_MACRO_RE.match(name):
         return 0
@@ -278,7 +280,7 @@ def _eval_macro_value(
 ) -> int | None:
     """Return integer value of a preprocessor macro on HIP, or None if unknown."""
     if name in ("__AMDGCN_WAVEFRONT_SIZE", "__AMDGCN_WAVEFRONT_SIZE__"):
-        return 64 if target in ("cdna", "all") else 32
+        return 0
     defined = _eval_macro_defined(name, target)
     if defined is not None:
         return defined

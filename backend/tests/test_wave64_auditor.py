@@ -741,8 +741,29 @@ class TestNewWave64AndDomainRules:
             "#endif\n"
         )
         findings = [f for f in audit_source(src, "rocm7.cu") if f.rule_id == "CF-ROCM-001"]
-        assert len(findings) == 2
+        assert len(findings) == 1
         assert all(f.severity == "warning" for f in findings)
+
+    def test_p0_suffixes_uint_negative_mask_and_fail_closed(self, tmp_path):
+        from crossfire.analyzers.wave64 import audit_path
+        from crossfire.cli import main as cli_main
+        pos = (
+            "__global__ void k(int p) {\n"
+            "    unsigned lane = threadIdx.x % 32u;\n"
+            "    uint m = __ballot_sync(-1, p);\n"
+            "    (void)lane; (void)m;\n"
+            "}\n"
+        )
+        ids = {f.rule_id for f in audit_source(pos, "k.hip")}
+        assert {"CF-W64-001", "CF-W64-002", "CF-W64-003"}.issubset(ids)
+        neg = "__device__ int n() { return __popc(__activemask()) - 1; }\n"
+        w64_002 = [f for f in audit_source(neg, "n.cu") if f.rule_id == "CF-W64-002"]
+        assert w64_002 == []
+        empty_dir = tmp_path / "empty"
+        empty_dir.mkdir()
+        inc = audit_path(empty_dir)
+        assert len(inc) == 1 and inc[0].rule_id == "CF-SCAN-001"
+        assert cli_main(["audit", str(empty_dir), "--fail-on", "none"]) == 4
 
     def test_target_rdna_skips_wave64_only_rules_and_all_annotates_cdna_wave64(self):
         src = (
