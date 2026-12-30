@@ -7,6 +7,7 @@ import json
 from dataclasses import asdict
 
 from crossfire.analyzers.wave64.rules import (
+    _EXTRA_SARIF_RULES,
     _RULE_CATALOG,
     _SARIF_SCHEMA,
     AuditFinding,
@@ -66,12 +67,16 @@ def _sarif_level(severity: Severity) -> str:
 
 def format_sarif(findings: list[AuditFinding]) -> str:
     """Format audit findings as SARIF 2.1.0 JSON for CI/GitHub Code Scanning."""
-    rule_ids = list(_RULE_CATALOG.keys())
+    combined_catalog = {**_RULE_CATALOG}
+    for f in findings:
+        if f.rule_id not in combined_catalog and f.rule_id in _EXTRA_SARIF_RULES:
+            combined_catalog[f.rule_id] = _EXTRA_SARIF_RULES[f.rule_id]
+    rule_ids = list(combined_catalog.keys())
     rule_index = {rid: idx for idx, rid in enumerate(rule_ids)}
 
     rules = []
     for rid in rule_ids:
-        meta = _RULE_CATALOG[rid]
+        meta = combined_catalog[rid]
         rules.append(
             {
                 "id": rid,

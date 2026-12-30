@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m venv /tmp/cf-rocm-venv
-          /tmp/cf-rocm-venv/bin/pip install --no-cache-dir -e .
+          /tmp/cf-rocm-venv/bin/pip install --no-cache-dir -e ".[agent]"
 
       - name: Run hipcc compile benchmark across gfx942 and gfx1100
         run: |

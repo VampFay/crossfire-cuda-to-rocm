@@ -239,6 +239,28 @@ def audit_source(
         ]
 
     findings.sort(key=lambda f: (f.file, f.line, f.column, f.rule_id))
+    if not _is_build_file(filename) and "CF-HIP-001" not in {r.upper() for r in (ignore_rules or ())}:
+        raw_lines = source.splitlines()
+        hip_inc_re = re.compile(r'^\s*#\s*include\s+["<](?:hip/)?hip_runtime\.h[">]')
+        hip_guard_re = re.compile(r"^\s*#\s*(?:if|ifdef|ifndef|elif)\b.*\b__HIP_PLATFORM_AMD__\b")
+        first_inc = next((idx + 1 for idx, ln in enumerate(raw_lines) if hip_inc_re.match(ln)), None)
+        if first_inc is not None:
+            for idx in range(first_inc - 1):
+                if hip_guard_re.match(raw_lines[idx]):
+                    findings.append(
+                        AuditFinding(
+                            rule_id="CF-HIP-001",
+                            severity="error",
+                            file=filename,
+                            line=idx + 1,
+                            column=1,
+                            snippet=raw_lines[idx].strip()[:120],
+                            message="__HIP_PLATFORM_AMD__ is tested before <hip/hip_runtime.h> is included (line "
+                            f"{first_inc}); this guard silently takes the CUDA branch.",
+                            suggestion="Move #include <hip/hip_runtime.h> above any __HIP_PLATFORM_AMD__ preprocessor checks.",
+                        )
+                    )
+                    break
     return findings
 
 

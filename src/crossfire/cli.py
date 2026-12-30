@@ -25,6 +25,7 @@ EXIT_OK = 0
 EXIT_FINDINGS = 1
 EXIT_USAGE_OR_CONFIG = 2
 EXIT_SANDBOX_UNAVAILABLE = 3
+EXIT_INCOMPLETE = 4
 
 PROVIDER_CHOICES = (
     "auto",
@@ -103,12 +104,23 @@ def _handle_audit(args: argparse.Namespace) -> int:
             if cleaned:
                 ignore_rules.append(cleaned)
 
+    effective_target = args.target
+    arch_arg = getattr(args, "arch", None)
+    if arch_arg:
+        from crossfire.analyzers.wave64.rules import resolve_arches_to_target
+        raw_arches = [a.strip() for item in arch_arg for a in str(item).split(",") if a.strip()]
+        try:
+            effective_target = resolve_arches_to_target(raw_arches)
+        except ValueError as exc:
+            sys.stderr.write(f"Error: {exc}\n")
+            return EXIT_USAGE_OR_CONFIG
+
     findings: list[Any] = []
     for target in targets:
         findings.extend(
             audit_path(
                 target,
-                target=args.target,
+                target=effective_target,
                 ignore_rules=ignore_rules or None,
                 compile_commands=compile_commands,
             )
@@ -768,7 +780,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--target",
         choices=("cdna", "rdna", "all"),
         default=None,
-        help="Target AMD GPU family (cdna, rdna, or all; defaults to config or all)",
+        help="Target AMD GPU family (cdna=Wave64 CDNA 1-4, rdna=Wave32 RDNA/CDNA 5, or all)",
+    )
+    audit_parser.add_argument(
+        "--arch",
+        action="append",
+        default=[],
+        metavar="GFX[,GFX]",
+        help="Explicit AMD gfx target(s), e.g. gfx942 (Wave64) or gfx1250 (CDNA 5 Wave32)",
     )
     audit_parser.add_argument(
         "--ignore",
