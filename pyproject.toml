@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crossfire-rocm"
-version = "1.0.2"
+version = "1.0.3"
 description = "Zero-GPU CUDA-to-ROCm Wave64 static auditor, multi-provider LLM repair agent, and isolated ROCm sandbox"
 readme = "README.md"
 license = "MIT"
@@ -15,7 +15,7 @@ authors = [
 ]
 keywords = ["cuda", "rocm", "hip", "amd", "wave64", "gpu"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",

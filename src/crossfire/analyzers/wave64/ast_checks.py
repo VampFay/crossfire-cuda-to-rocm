@@ -39,7 +39,7 @@ _MASK_32_EXPR = (
 )
 _EXPR_LHS = r"(?:\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|\))"
 _TYPE_32BIT = (
-    r"(?:(?:std::)?u?int32_t|unsigned\s+int|signed\s+int|"
+    r"(?:(?:std::)?u?int32_t|uint32|uint(?![\w])|unsigned\s+int|signed\s+int|"
     r"unsigned(?!\s+(?:long|short|char|int128|__int128))|"
     r"signed(?!\s+(?:long|short|char|int128|__int128))|int)"
 )
@@ -79,7 +79,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
         False,
     ),
     (
-        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*&\s*(?P<op>31|0x1[fF])\b"),
+        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*&\s*(?P<op>31|0x1[fF])[uUlL]*\b"),
         "Bitwise lane extraction `& 31` assumes 32-thread warps.",
         (
             "If computing a warp lane, use `tid & (warpSize - 1)` or `tid % warpSize` so all 64 lanes "
@@ -88,7 +88,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
         True,
     ),
     (
-        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*%\s*(?P<op>32)\b"),
+        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*%\s*(?P<op>32)[uUlL]*\b"),
         "Modulo `% 32` assumes 32-thread warps.",
         (
             "If computing a warp lane, replace `% 32` with `% warpSize` "
@@ -97,7 +97,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
         True,
     ),
     (
-        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*>>\s*(?P<op>5)\b"),
+        re.compile(rf"(?P<lhs>{_EXPR_LHS})\s*>>\s*(?P<op>5)[uUlL]*\b"),
         "Bitshift `>> 5` divides by 32 and assumes Wave32 warp IDs.",
         (
             "If computing a warp ID, replace `>> 5` with `/ warpSize` (or `(warpSize == 64 ? 6 : 5)`); "
@@ -107,7 +107,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
     ),
     (
         re.compile(
-            r"\b(?:shared\w*|sdata\w*|smem\w*)\s*\[[^\]]*(?P<op>/\s*32)\b",
+            r"\b(?:shared\w*|sdata\w*|smem\w*)\s*\[[^\]]*(?P<op>/\s*32)[uUlL]*\b",
         ),
         "Shared-memory warp indexing divides by hardcoded `32`.",
         "Index shared memory by `tid / warpSize` and size buffers with `blockDim.x / warpSize`.",
@@ -116,7 +116,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
     (
         re.compile(
             r"\b(?:tid|tidx|threadIdx\.x|lane|lane_?id|laneId|warp|warp_?id|warpId|wid|"
-            r"blockDim\.x|BLOCK_SIZE|THREADS|num_?warps|nwarps)\b[^;\n]*(?P<op>/\s*32)\b"
+            r"blockDim\.x|BLOCK_SIZE|THREADS|num_?warps|nwarps)\b[^;\n]*(?P<op>/\s*32)[uUlL]*\b"
         ),
         "Warp/thread math divides by hardcoded `32`.",
         (
@@ -145,7 +145,7 @@ _W64_001_PATTERNS: tuple[tuple[re.Pattern[str], str, str, bool], ...] = (
 )
 
 _W64_002_CALL_RE = re.compile(
-    rf"\b{_WARP_SYNC_FN}\s*\(\s*(?:\([^)]+\)\s*)?(?P<mask>{_MASK_32_EXPR})"
+    rf"\b{_WARP_SYNC_FN}\s*\(\s*(?:\([^)]+\)\s*)?(?P<mask>{_MASK_32_EXPR}|-\s*1(?![\w.]))"
 )
 _W64_002_ACTIVEMASK_RE = re.compile(
     rf"(?:__activemask\s*\(\s*\)[^;\n]*(?P<mask1>{_MASK_32_EXPR})"

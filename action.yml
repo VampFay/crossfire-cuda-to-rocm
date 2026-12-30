@@ -26,7 +26,7 @@ inputs:
     required: false
     default: "3.11"
   install-from:
-    description: "Optional pip package/path override (defaults to local crossfire-rocm repo if present, else crossfire-rocm)."
+    description: "Optional pip package/path override (defaults to installing from the pinned action repository)."
     required: false
     default: ""
   baseline:
@@ -70,10 +70,8 @@ runs:
             exit 1
           fi
           python -m pip install --no-cache-dir "$INPUT_INSTALL_FROM"
-        elif [ -f "pyproject.toml" ] && grep -q 'name = "crossfire-rocm"' pyproject.toml; then
-          python -m pip install --no-cache-dir .
         else
-          python -m pip install --no-cache-dir crossfire-rocm
+          python -m pip install --no-cache-dir "$GITHUB_ACTION_PATH"
         fi
 
     - name: Run Crossfire Wave64 audit
@@ -93,6 +91,7 @@ runs:
       run: |
         set -euo pipefail
 
+        GLOBS=('*.cu' '*.cuh' '*.hip' '*.h' '*.hh' '*.hpp' '*.hxx' '*.inl' '*.inc' '*.ipp' '*.tpp' '*.c' '*.cc' '*.cpp' '*.cxx')
         declare -a TARGETS=()
         if [ -n "$INPUT_PATH" ]; then
           TARGETS=("$INPUT_PATH")
@@ -103,12 +102,12 @@ runs:
               echo "::error::Failed to fetch base ref 'origin/${BASE_REF}'. Ensure actions/checkout uses 'fetch-depth: 0' or pass the 'path' input explicitly." >&2
               exit 1
             fi
-            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- '*.cu' '*.cuh'); then
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- "${GLOBS[@]}"); then
               echo "::error::git diff against 'origin/${BASE_REF}...HEAD' failed (likely shallow clone missing merge base). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
               exit 1
             fi
           elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "${BEFORE_SHA}..${CURRENT_SHA}" -- '*.cu' '*.cuh'); then
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB "${BEFORE_SHA}..${CURRENT_SHA}" -- "${GLOBS[@]}"); then
               echo "::error::git diff '${BEFORE_SHA}..${CURRENT_SHA}' failed (likely shallow clone missing base commit). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
               exit 1
             fi
@@ -117,7 +116,7 @@ runs:
               echo "::error::Cannot determine changed files from shallow clone (HEAD~1 unavailable). Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
               exit 1
             fi
-            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB HEAD~1 HEAD -- '*.cu' '*.cuh'); then
+            if ! CHANGED=$(git diff --name-only --diff-filter=ACMRTUXB HEAD~1 HEAD -- "${GLOBS[@]}"); then
               echo "::error::git diff 'HEAD~1 HEAD' failed. Use actions/checkout with 'fetch-depth: 0' or set 'path:'." >&2
               exit 1
             fi
@@ -146,7 +145,8 @@ runs:
           BASELINE_ARGS=(--baseline "$INPUT_BASELINE")
         fi
 
-        crossfire audit --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format json --output "$JSON_REPORT" --fail-on none -- "${TARGETS[@]}"
+        INCOMPLETE=0
+        crossfire audit --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format json --output "$JSON_REPORT" --fail-on none -- "${TARGETS[@]}" || { rc=$?; [ $rc -eq 4 ] || exit $rc; INCOMPLETE=1; }
         {
           echo "report-file<<CROSSFIRE_REPORT_EOF"
           printf '%s\n' "$JSON_REPORT"
@@ -154,7 +154,7 @@ runs:
         } >> "$GITHUB_OUTPUT"
 
         if [ -n "$INPUT_SARIF_FILE" ]; then
-          crossfire audit --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format sarif --output "$INPUT_SARIF_FILE" --fail-on none -- "${TARGETS[@]}"
+          crossfire audit --target "$INPUT_TARGET" ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"} --format sarif --output "$INPUT_SARIF_FILE" --fail-on none -- "${TARGETS[@]}" || { rc=$?; [ $rc -eq 4 ] || exit $rc; INCOMPLETE=1; }
           {
             echo "sarif-file<<CROSSFIRE_SARIF_EOF"
             printf '%s\n' "$INPUT_SARIF_FILE"
@@ -236,6 +236,8 @@ runs:
         if fail_on == "warning" and (error_count > 0 or warning_count > 0):
             sys.exit(1)
         PY
+
+        [ "$INCOMPLETE" -eq 0 ] || exit 4
 
     - name: Post PR summary comment
       if: always() && inputs.comment-pr == 'true' && github.event_name == 'pull_request' && steps.audit.outputs.report-file != ''

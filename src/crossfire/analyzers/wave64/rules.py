@@ -27,7 +27,13 @@ _W64_CDNA_ONLY_RULES: frozenset[str] = frozenset({
     "CF-W64-005",
     "CF-W64-006",
 })
-_TARGET_SUFFIXES = frozenset({".cu", ".cuh", ".h", ".cpp"})
+_TARGET_SUFFIXES = frozenset(
+    {
+        ".cu", ".cuh", ".hip", ".h", ".hh", ".hpp", ".hxx",
+        ".inl", ".inc", ".ipp", ".tpp", ".c", ".cc", ".cpp", ".cxx",
+    }
+)
+SCAN_INCOMPLETE_RULE = "CF-SCAN-001"
 _TARGET_FILENAMES = frozenset({"CMakeLists.txt", "Makefile", "setup.py"})
 _BUILD_FILENAMES = frozenset({"CMakeLists.txt", "Makefile", "setup.py"})
 _BUILD_SUFFIXES = frozenset({".cmake", ".mk", ".py"})
