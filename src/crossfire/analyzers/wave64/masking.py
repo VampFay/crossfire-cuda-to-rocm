@@ -634,7 +634,7 @@ def _find_cuda_only_lines(source: str, *, target: TargetArch = "all") -> set[int
             for ln in range(start_lineno, end_i + 2):
                 cuda_only.add(ln)
 
-        if not in_masked:
+        if not in_masked and all(frame[0] for frame in stack):
             def_m = _SIMPLE_INT_DEFINE_RE.match(combined)
             if def_m:
                 d_name, d_val = def_m.group(1), def_m.group(2)

@@ -34,6 +34,45 @@ _TARGET_SUFFIXES = frozenset(
     }
 )
 SCAN_INCOMPLETE_RULE = "CF-SCAN-001"
+GFX_WAVE_SIZE: dict[str, int] = {
+    "gfx906": 64,
+    "gfx908": 64,
+    "gfx90a": 64,
+    "gfx942": 64,
+    "gfx950": 64,
+    "gfx1010": 32,
+    "gfx1030": 32,
+    "gfx1100": 32,
+    "gfx1101": 32,
+    "gfx1102": 32,
+    "gfx1200": 32,
+    "gfx1201": 32,
+    "gfx1250": 32,
+}
+
+
+def resolve_arches_to_target(arches: Sequence[str]) -> TargetArch:
+    """Map explicit gfx targets (e.g. gfx942, gfx1250) to wave64/wave32 audit target."""
+    waves: set[int] = set()
+    for raw in arches:
+        arch = raw.strip().lower()
+        if not arch:
+            continue
+        if arch in GFX_WAVE_SIZE:
+            waves.add(GFX_WAVE_SIZE[arch])
+        elif arch.startswith("gfx9"):
+            waves.add(64)
+        elif arch.startswith(("gfx10", "gfx11", "gfx12")):
+            waves.add(32)
+        else:
+            raise ValueError(f"Unsupported gfx architecture: {raw!r}")
+    if not waves:
+        return "all"
+    if waves == {64}:
+        return "cdna"
+    if waves == {32}:
+        return "rdna"
+    return "all"
 _TARGET_FILENAMES = frozenset({"CMakeLists.txt", "Makefile", "setup.py"})
 _BUILD_FILENAMES = frozenset({"CMakeLists.txt", "Makefile", "setup.py"})
 _BUILD_SUFFIXES = frozenset({".cmake", ".mk", ".py"})
@@ -459,3 +498,20 @@ def filter_against_baseline(
         remaining.append(f)
     return remaining
 
+
+_EXTRA_SARIF_RULES: dict[str, dict[str, str]] = {
+    "CF-HIP-001": {
+        "name": "HipPlatformMacroBeforeRuntimeHeader",
+        "level": "error",
+        "short": "__HIP_PLATFORM_AMD__ checked before hip_runtime.h is included",
+        "full": "__HIP_PLATFORM_AMD__ is undefined until <hip/hip_runtime.h> is included, so preprocessor guards placed above that include silently take the CUDA branch.",
+        "help": "Move #include <hip/hip_runtime.h> above any __HIP_PLATFORM_AMD__ preprocessor checks.",
+    },
+    "CF-SCAN-001": {
+        "name": "IncompleteAuditScan",
+        "level": "error",
+        "short": "Audit could not complete cleanly on one or more inputs",
+        "full": "One or more source files failed to read or parse, or no source files were selected for analysis.",
+        "help": "Check target paths, exclude globs, compile_commands.json, and unreadable source files.",
+    },
+}

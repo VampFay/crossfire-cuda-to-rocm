@@ -162,6 +162,6 @@ def test_version_is_1_0_0_and_hip_suffix_handling() -> None:
     import crossfire
     from crossfire.config import settings
 
-    assert crossfire.__version__ == "1.0.2"
+    assert crossfire.__version__ == "1.1.0"
     assert settings.app_version == "1.0.2"
     assert Path("my_cuda_header.cuh").with_suffix(".hip").name == "my_cuda_header.hip"

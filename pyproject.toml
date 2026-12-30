@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crossfire-rocm"
-version = "1.0.3"
+version = "1.1.0"
 description = "Zero-GPU CUDA-to-ROCm Wave64 static auditor, multi-provider LLM repair agent, and isolated ROCm sandbox"
 readme = "README.md"
 license = "MIT"
@@ -28,17 +28,8 @@ classifiers = [
     "Topic :: System :: Hardware",
 ]
 dependencies = [
-    "pydantic>=2.10.4",
-    "pydantic-settings>=2.7.1",
-    "httpx>=0.28.1",
-    "openai>=1.58.1",
-    "tenacity>=9.0.0",
-    "langgraph>=0.2.68",
-    "langchain-core>=0.3.0",
     "tree-sitter>=0.23.2",
     "tree-sitter-cpp>=0.23.0",
-    "numpy>=2.2.1",
-    "loguru>=0.7.3",
 ]
 
 [project.urls]
@@ -51,7 +42,19 @@ Changelog = "https://github.com/VampFay/crossfire-cuda-to-rocm/blob/main/CHANGEL
 crossfire = "crossfire.cli:main"
 
 [project.optional-dependencies]
+agent = [
+    "pydantic>=2.10.4",
+    "pydantic-settings>=2.7.1",
+    "httpx>=0.28.1",
+    "openai>=1.58.1",
+    "tenacity>=9.0.0",
+    "langgraph>=0.2.68",
+    "langchain-core>=0.3.0",
+    "numpy>=2.2.1",
+    "loguru>=0.7.3",
+]
 server = [
+    "crossfire-rocm[agent]",
     "fastapi>=0.115.6",
     "uvicorn[standard]>=0.34.0",
     "websockets>=14.1",
@@ -59,10 +62,12 @@ server = [
     "rq>=2.0.0",
 ]
 rag = [
+    "crossfire-rocm[agent]",
     "chromadb>=0.5.23",
     "sentence-transformers>=3.3.1",
 ]
 dev = [
+    "crossfire-rocm[agent]",
     "fastapi>=0.115.6",
     "uvicorn>=0.34.0",
     "websockets>=14.1",
@@ -71,7 +76,7 @@ dev = [
     "ruff>=0.9.0",
 ]
 all = [
-    "crossfire-rocm[server,rag,dev]",
+    "crossfire-rocm[agent,server,rag,dev]",
 ]
 
 [tool.setuptools.packages.find]
