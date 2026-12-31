@@ -784,13 +784,13 @@ class TestNewWave64AndDomainRules:
         rdna_ids = {f.rule_id for f in rdna_findings}
         for w64_rule in (
             "CF-W64-001",
-            "CF-W64-002",
             "CF-W64-003",
             "CF-W64-004",
             "CF-W64-005",
             "CF-W64-006",
         ):
             assert w64_rule not in rdna_ids
+        assert "CF-W64-002" in rdna_ids
         assert "CF-W64-007" in rdna_ids
 
         cdna_findings = audit_source(src, "wave32.cu", target="cdna")
@@ -811,7 +811,6 @@ class TestNewWave64AndDomainRules:
             for f in all_findings
             if f.rule_id in {
                 "CF-W64-001",
-                "CF-W64-002",
                 "CF-W64-003",
                 "CF-W64-004",
                 "CF-W64-005",

@@ -243,10 +243,13 @@ def audit_source(
         raw_lines = source.splitlines()
         hip_inc_re = re.compile(r'^\s*#\s*include\s+["<](?:hip/)?hip_runtime\.h[">]')
         hip_guard_re = re.compile(r"^\s*#\s*(?:if|ifdef|ifndef|elif)\b.*\b__HIP_PLATFORM_AMD__\b")
+        hipcc_or_re = re.compile(
+            r"\|\|.*\bdefined\s*\(?\s*__HIPCC__\b|\bdefined\s*\(?\s*__HIPCC__\b.*\|\|"
+        )
         first_inc = next((idx + 1 for idx, ln in enumerate(raw_lines) if hip_inc_re.match(ln)), None)
         if first_inc is not None:
             for idx in range(first_inc - 1):
-                if hip_guard_re.match(raw_lines[idx]):
+                if hip_guard_re.match(raw_lines[idx]) and not hipcc_or_re.search(raw_lines[idx]):
                     findings.append(
                         AuditFinding(
                             rule_id="CF-HIP-001",

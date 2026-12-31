@@ -5,6 +5,35 @@ All notable changes to `crossfire-rocm` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-31
+
+### Fixed
+- **Pre-commit hook CUDA matching (`.pre-commit-hooks.yaml`)**: Removed `types_or: [c++, c]`, which excluded `.cu` and `.cuh` files (tagged `cuda` by `identify`), so the hook now audits all CUDA/HIP/C++ files matching `files:`.
+- **Wave32 mask compile error (`CF-W64-002`)**: Removed `CF-W64-002` from CDNA-only suppression so 32-bit masks in `*_sync` warp intrinsics (`__ballot_sync(0xffffffff, ...)`, etc.) fail on `--arch gfx1250`, `gfx1100`, and `--target rdna` as well as Wave64 targets.
+- **CPU inline assembly false positives (`CF-PTX-001`)**: Scoped `CF-PTX-001` to GPU source files, CUDA/HIP-marked files, or explicit PTX opcodes so x86/ARM host inline assembly in C/C++ projects (e.g. Redis, SQLite) produces zero PTX false errors.
+- **Valid HIP guard accepted (`CF-HIP-001`)**: Stopped rejecting `#if defined(__HIPCC__) || defined(__HIP_PLATFORM_AMD__)` before `#include <hip/hip_runtime.h>` because `__HIPCC__` is compiler-predefined.
+- **Lean-core UX (`cli.py`)**: `crossfire port`, `verify`, and `serve` now exit cleanly with an actionable `pip install 'crossfire-rocm[agent]'` / `[server]` hint instead of a raw `ModuleNotFoundError` traceback when optional extras are absent.
+- **Release & docs hygiene**: Updated `README.md` Action and pre-commit pins from `v1.0.2` to `v1.1.1`, and gated `.github/workflows/publish.yml` on `ruff`, dependency sync, and full `pytest` before uploading to PyPI.
+
+## [1.1.0] - 2026-12-30
+
+### Changed
+- **Lean 2-dependency core (`pyproject.toml`)**: Trimmed base dependencies to `tree-sitter` and `tree-sitter-cpp` (moving 9 LLM/agent dependencies to `[agent]`).
+
+### Added
+- **Per-architecture `--arch` resolution**: Added `--arch gfx942,gfx1250` mapping across CDNA 1–4 (`Wave64`) and RDNA / CDNA 5 (`Wave32`).
+- **AMD MOAT guard rule (`CF-HIP-001`)**: Flags `__HIP_PLATFORM_AMD__` checked before `#include <hip/hip_runtime.h>`.
+
+### Fixed
+- **Preprocessor `#ifndef` silent-pass fix (`masking.py`)**: Stopped recording `#define` directives inside inactive `#ifndef` branches.
+
+## [1.0.3] - 2026-12-30
+
+### Fixed
+- **P0 static-auditor soundness**: Expanded scanned C++/HIP extensions, removed silent header downgrade, added fail-closed `CF-SCAN-001` (exit `4`) on read/parse/empty-scan errors, treated `__AMDGCN_WAVEFRONT_SIZE` as undefined unless provided, and caught `uint`/suffix/`-1` warp masks.
+- **GitHub Action hardening (`action.yml`)**: Installed from `$GITHUB_ACTION_PATH` instead of `pip install .`, unified file globs, and preserved exit code `4`.
+- **Documentation accuracy**: Updated CDNA 1–4 (`Wave64`) vs. CDNA 5 / RDNA (`Wave32`) framing and removed unbacked precision claims.
+
 ## [1.0.2] - 2026-12-24
 
 ### Added

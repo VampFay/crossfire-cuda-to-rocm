@@ -918,7 +918,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         return exc.code if isinstance(exc.code, int) else 1
 
-    return int(args.handler(args))
+    try:
+        return int(args.handler(args))
+    except ModuleNotFoundError as exc:
+        cmd = getattr(args, "command", None)
+        extra = "server" if cmd == "serve" else "agent"
+        print(
+            f"error: 'crossfire {cmd or ''}' requires optional dependencies "
+            f"(missing '{exc.name}'). Install with: pip install 'crossfire-rocm[{extra}]'",
+            file=sys.stderr,
+        )
+        return 2
 
 
 if __name__ == "__main__":
