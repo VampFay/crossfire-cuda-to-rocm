@@ -117,8 +117,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Pin a release tag (e.g. @v1.0.2) or full commit SHA in production workflows
-      - uses: VampFay/crossfire-cuda-to-rocm@v1.0.2
+      # Pin a release tag (e.g. @v1.1.1) or full commit SHA in production workflows
+      - uses: VampFay/crossfire-cuda-to-rocm@v1.1.1
         with:
           path: "src/"
           target: "cdna"
@@ -138,7 +138,7 @@ Catch Wave64 traps locally before pushing by adding Crossfire to `.pre-commit-co
 ```yaml
 repos:
   - repo: https://github.com/VampFay/crossfire-cuda-to-rocm
-    rev: v1.0.2
+    rev: v1.1.1
     hooks:
       - id: crossfire-audit
         args: ["--target", "cdna", "--fail-on", "error"]

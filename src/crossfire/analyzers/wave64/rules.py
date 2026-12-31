@@ -21,7 +21,6 @@ TargetArch = Literal["cdna", "rdna", "all"]
 _VALID_TARGETS: frozenset[str] = frozenset({"cdna", "rdna", "all"})
 _W64_CDNA_ONLY_RULES: frozenset[str] = frozenset({
     "CF-W64-001",
-    "CF-W64-002",
     "CF-W64-003",
     "CF-W64-004",
     "CF-W64-005",
@@ -126,8 +125,8 @@ _RULE_CATALOG: dict[str, dict[str, str]] = {
         "short": "32-bit active mask (0xFFFFFFFF / ~0u / UINT_MAX) in warp primitive",
         "full": (
             "Passing a 32-bit mask (0xffffffff, ~0u, UINT_MAX) to __shfl_*_sync, "
-            "__ballot_sync, __any_sync, __all_sync, or __activemask leaves lanes 32-63 "
-            "inactive on Wave64."
+            "__ballot_sync, __any_sync, __all_sync, or __activemask fails to compile "
+            "in HIP on all AMD GPUs (Wave32 and Wave64) and leaves lanes 32-63 inactive on Wave64."
         ),
         "help": "Use a 64-bit mask such as `0xFFFFFFFFFFFFFFFFULL` or `~0ULL` (or unmasked HIP variants).",
     },

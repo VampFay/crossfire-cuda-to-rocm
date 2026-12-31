@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 from crossfire.analyzers.wave64.masking import (
@@ -374,6 +375,21 @@ _PTX_OPCODE_RE = re.compile(
 )
 
 
+_GPU_SUFFIXES = frozenset({".cu", ".cuh", ".hip"})
+_GPU_CONTEXT_MARKER_RE = re.compile(
+    r"\b(?:__global__|__device__|__CUDA_ARCH__|__HIP_DEVICE_COMPILE__|"
+    r"threadIdx|blockIdx|blockDim|gridDim|warpSize|"
+    r"__shfl_(?:down|up|xor)?(?:_sync)?|__ballot(?:_sync)?|__activemask|"
+    r"cuda_runtime\.h|hip_runtime\.h)\b|<<<"
+)
+_CPU_ASM_RE = re.compile(
+    r"\b(?:pause|mfence|lfence|sfence|cpuid|rdtsc|xchg|cmpxchg|lock\s+|"
+    r"dmb\s+|dsb\s+|isb|yield|wfe|sev|mrs\s+|msr\s+|rep\s+nop)\b|"
+    r"%%(?:[er]?[abcd]x|[er]?[sd]i|[er]?[bs]p|r[89]|r1[0-5]|xmm|ymm)",
+    re.IGNORECASE,
+)
+
+
 def _is_amdgpu_inline_asm(asm_text: str) -> bool:
     """Return True if an inline assembly block clearly targets AMDGPU ISA rather than PTX."""
     if _PTX_OPCODE_RE.search(asm_text):
@@ -382,6 +398,20 @@ def _is_amdgpu_inline_asm(asm_text: str) -> bool:
         _AMDGPU_ASM_OPCODE_RE.search(asm_text)
         or _AMDGPU_ASM_CONSTRAINT_RE.search(asm_text)
     )
+
+
+def _is_ptx_inline_asm(filename: str, source: str, asm_text: str) -> bool:
+    """Return True only when an inline asm block is plausibly NVIDIA PTX rather than host CPU or AMDGPU asm."""
+    if _is_amdgpu_inline_asm(asm_text):
+        return False
+    if _PTX_OPCODE_RE.search(asm_text):
+        return True
+    suffix = Path(filename).suffix.lower()
+    if suffix in _GPU_SUFFIXES:
+        return not bool(_CPU_ASM_RE.search(asm_text))
+    if not _GPU_CONTEXT_MARKER_RE.search(source):
+        return False
+    return not bool(_CPU_ASM_RE.search(asm_text))
 
 _WMMA_INCLUDE_RE = re.compile(r'#\s*include\s*[<"](?:(?:nv)?cuda/)?mma\.h[>"]')
 _WMMA_NS_RE = re.compile(r"\bnvcuda\s*::\s*wmma\b|(?<!roc)\bwmma\s*::")
@@ -614,7 +644,7 @@ def _run_tree_sitter_audit(
 
         if node.type == "gnu_asm_expression":
             asm_txt = _text(node)
-            if not _is_amdgpu_inline_asm(asm_txt):
+            if _is_ptx_inline_asm(filename, source, asm_txt):
                 line, col = line_index.from_ts_point(node.start_point)
                 _add_finding(
                     findings,
@@ -1697,7 +1727,7 @@ def _run_regex_audit(
             continue
         asm_args = _split_top_level_args(comments_masked, m.end() - 1)
         asm_body = " ".join(asm_args) if asm_args else comments_masked[m.start() : m.start() + 240]
-        if _is_amdgpu_inline_asm(asm_body):
+        if not _is_ptx_inline_asm(filename, source, asm_body):
             continue
         _add_finding(
             findings,

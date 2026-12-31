@@ -13,7 +13,7 @@ from crossfire.cli import main as cli_main
 
 
 def test_version_matches_v110() -> None:
-    assert __version__ == "1.1.0"
+    assert __version__ == "1.1.1"
 
 
 def test_resolve_arches_to_target_cdna4_vs_cdna5_and_rdna() -> None:
